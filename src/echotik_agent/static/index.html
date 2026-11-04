@@ -1733,9 +1733,23 @@ function setTab(t) {
 
 RENDER.produto = function renderProduto() {
   const p = sel();
+  const fonteApify = state.fonte === 'apify';
   $('#crumbProduto').textContent = p.nome;
   $('#h-produto').textContent = p.nome;
-  $('#produtoChipLine').innerHTML = `${esc(p.categoria)} \u00B7 ${esc(p.subnicho)} \u00B7 <span class="m">${fmtBRL2(p.preco)}</span> \u00B7 comiss\u00E3o <span class="m">${fmtPct(p.comissaoPct, 0)}</span> \u00B7 ${esc(p.stars)}`;
+  const o = p.origem || {};
+  if (fonteApify) {
+    const desc = typeof o.desconto === 'number' ? ` · desc ${fmtPct(o.desconto, 0)}` : '';
+    const porig = o.precioOriginal ? ` · de ${fmtBRL2(o.precioOriginal)}` : '';
+    const prov = [];
+    if (o.actor) prov.push(`actor ${o.actor}`);
+    if (o.runId) prov.push(`run ${String(o.runId).slice(0, 8)}`);
+    if (o.datasetId) prov.push(`ds ${String(o.datasetId).slice(0, 8)}`);
+    if (o.scrapedAt) prov.push(`coletado ${String(o.scrapedAt).slice(0, 10)}`);
+    const provStr = prov.length ? ` · <span class="m">proveniência: ${esc(prov.join(' | '))}</span>` : '';
+    $('#produtoChipLine').innerHTML = `${esc(p.categoria)} · ${esc(p.subnicho)} · <span class="m">${fmtBRL2(p.preco)}</span>${porig}${desc} · ${esc(p.stars)} · ${p.oficial ? '<span class="pill pos">loja oficial</span>' : ''}${provStr}`;
+  } else {
+    $('#produtoChipLine').innerHTML = `${esc(p.categoria)} · ${esc(p.subnicho)} · <span class="m">${fmtBRL2(p.preco)}</span> · comissão <span class="m">${fmtPct(p.comissaoPct, 0)}</span> · ${esc(p.stars)}`;
+  }
   const selEl = $('#selProduto');
   const mark = products.map((x) => x.id).join('|');
   if (selEl.dataset.mark !== mark) {
@@ -1743,10 +1757,17 @@ RENDER.produto = function renderProduto() {
     selEl.innerHTML = products.map((x) => `<option value="${x.id}">${esc(x.nome)}</option>`).join('');
   }
   selEl.value = String(p.id);
-  $('#kGmv').textContent = fmtBRL(p.gmv);
-  $('#kUnidades').textContent = fmtInt(p.unidades30);
-  $('#kComissao').textContent = fmtBRL2(p.comissaoUn);
-  $('#kComissaoNota').textContent = `${fmtPct(p.comissaoPct, 0)} do pre\u00E7o \u00B7 fonte ${state.fonte === 'csv' ? 'CSV' : 'simulada EchoTok'}`;
+  if (fonteApify) {
+    $('#kGmv').textContent = 'sem dado (aguarda EchoTok)';
+    $('#kUnidades').textContent = 'sem dado (aguarda EchoTok)';
+    $('#kComissao').textContent = 'sem dado (aguarda EchoTok)';
+    $('#kComissaoNota').textContent = 'Comissão por venda não disponível no piloto Apify · fonte Apify·ML';
+  } else {
+    $('#kGmv').textContent = fmtBRL(p.gmv);
+    $('#kUnidades').textContent = fmtInt(p.unidades30);
+    $('#kComissao').textContent = fmtBRL2(p.comissaoUn);
+    $('#kComissaoNota').textContent = `${fmtPct(p.comissaoPct, 0)} do preço · fonte ${state.fonte === 'csv' ? 'CSV' : 'simulada EchoTok'}`;
+  }
   setTab(state.tab);
 };
 
@@ -1765,10 +1786,11 @@ function tabDesempenho() {
 
 function tabQualidade() {
   const p = sel();
+  const fonteApify = state.fonte === 'apify';
   if (p.sat == null) { $('#ringSatisfacao').innerHTML = '<div class="empty">Sem satisfa\u00E7\u00E3o registrada.</div>'; }
   else {
     Charts.ring($('#ringSatisfacao'), { value: p.sat, label: fmtPct(p.sat * 100, 0), sub: 'de satisfa\u00E7\u00E3o', size: 132 });
-    $('#satNota').textContent = `Avalia\u00E7\u00E3o m\u00E9dia ${esc(p.stars)} \u00B7 base ${state.fonte === 'csv' ? 'do seu CSV' : 'simulada de avalia\u00E7\u00F5es'}`;
+    $('#satNota').textContent = `Avalia\u00E7\u00E3o m\u00E9dia ${esc(p.stars)} \u00B7 base ${fonteApify ? 'nota real do Mercado Livre' : state.fonte === 'csv' ? 'do seu CSV' : 'simulada de avalia\u00E7\u00F5es'}`;
   }
   if (!p.complaints || !p.complaints.length) {
     $('#barReclamacoes').innerHTML = '<div class="empty" style="min-height:150px">Sem reclama\u00E7\u00F5es registradas neste arquivo.</div>';
