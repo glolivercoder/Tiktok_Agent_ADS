@@ -387,7 +387,14 @@ def create_app(
             "apify_import",
             {"count": data.get("count", 0), "coletas": len(data.get("coletas", []))},
         )
+        saved = st.upsert_apify_products(data.get("products", []))
+        data["db"] = {"saved": saved, **st.count_apify_products()}
         return data
+
+    @app.get("/apify/db")
+    async def apify_db(_: None = Depends(require_token)) -> dict:
+        """Contagem do catálogo persistido no SQLite (checagem A/B do import)."""
+        return {"ok": True, **st.count_apify_products()}
 
     # ---------- Hermes (pesquisa/mercado) ----------
     @app.get("/hermes/health")

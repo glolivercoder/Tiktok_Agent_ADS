@@ -85,6 +85,25 @@ class Store:
                     calls INTEGER NOT NULL DEFAULT 0,
                     PRIMARY KEY (provider, day)
                 );
+                CREATE TABLE IF NOT EXISTS apify_products (
+                    permalink TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    termo TEXT,
+                    macro TEXT,
+                    seed TEXT,
+                    actor TEXT,
+                    run_id TEXT,
+                    dataset_id TEXT,
+                    price REAL,
+                    original_price REAL,
+                    discount_pct REAL,
+                    rating REAL,
+                    seller TEXT,
+                    official_store INTEGER,
+                    sold_quantity INTEGER,
+                    scraped_at TEXT,
+                    collected_at TEXT NOT NULL
+                );
                 """
             )
 
@@ -105,6 +124,74 @@ class Store:
         with self._conn() as c:
             rows = c.execute("SELECT data FROM campaigns ORDER BY id").fetchall()
         return [CampaignOut(**json.loads(r["data"])) for r in rows]
+
+    def upsert_apify_products(self, products: list[dict[str, Any]]) -> int:
+        """Persiste o catálogo normalizado do piloto Apify (R8: dado bruto
+        continua fora do RAG; aqui vai só o catálogo normalizado com proveniência)."""
+        n = 0
+        now = _now()
+        with self._conn() as c:
+            for p in products:
+                permalink = str(p.get("permalink") or "").strip()
+                if not permalink:
+                    continue
+                src = p.get("source") if isinstance(p.get("source"), dict) else {}
+                price = p.get("price")
+                orig = p.get("originalPrice")
+                disc = p.get("discountPercent")
+                rating = p.get("rating")
+                sold = p.get("soldQuantity")
+                c.execute(
+                    "INSERT INTO apify_products(permalink,name,termo,macro,seed,actor,run_id,"
+                    "dataset_id,price,original_price,discount_pct,rating,seller,official_store,"
+                    "sold_quantity,scraped_at,collected_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
+                    "ON CONFLICT(permalink) DO UPDATE SET name=excluded.name, termo=excluded.termo, "
+                    "macro=excluded.macro, seed=excluded.seed, actor=excluded.actor, run_id=excluded.run_id, "
+                    "dataset_id=excluded.dataset_id, price=excluded.price, "
+                    "original_price=excluded.original_price, discount_pct=excluded.discount_pct, "
+                    "rating=excluded.rating, seller=excluded.seller, "
+                    "official_store=excluded.official_store, sold_quantity=excluded.sold_quantity, "
+                    "scraped_at=excluded.scraped_at, collected_at=excluded.collected_at",
+                    (
+                        permalink,
+                        str(p.get("name") or ""),
+                        str(p.get("category") or "") or None,
+                        str(p.get("macro") or "") or None,
+                        str(p.get("seed") or "") or None,
+                        str(src.get("actor") or "") or None,
+                        str(src.get("runId") or "") or None,
+                        str(src.get("datasetId") or "") or None,
+                        float(price) if isinstance(price, (int, float)) else None,
+                        float(orig) if isinstance(orig, (int, float)) else None,
+                        float(disc) if isinstance(disc, (int, float)) else None,
+                        float(rating) if isinstance(rating, (int, float)) else None,
+                        str(p.get("seller") or "") or None,
+                        1 if p.get("officialStore") else 0,
+                        int(sold) if isinstance(sold, (int, float)) else None,
+                        str(src.get("scrapedAt") or "") or None,
+                        now,
+                    ),
+                )
+                n += 1
+        return n
+
+    def count_apify_products(self) -> dict[str, Any]:
+        with self._conn() as c:
+            total = c.execute("SELECT COUNT(*) AS t FROM apify_products").fetchone()["t"]
+            por_termo = c.execute(
+                "SELECT termo, COUNT(*) AS n FROM apify_products GROUP BY termo ORDER BY n DESC"
+            ).fetchall()
+            por_macro = c.execute(
+                "SELECT macro, COUNT(*) AS n FROM apify_products GROUP BY macro ORDER BY n DESC"
+            ).fetchall()
+            atualizado = c.execute("SELECT MAX(collected_at) AS m FROM apify_products").fetchone()["m"]
+        return {
+            "total": total,
+            "porTermo": [{"termo": r["termo"], "count": r["n"]} for r in por_termo],
+            "porMacro": [{"macro": r["macro"], "count": r["n"]} for r in por_macro],
+            "atualizadoEm": atualizado,
+        }
+
 
     def save_session(self, payload: dict[str, Any]) -> None:
         with self._conn() as c:

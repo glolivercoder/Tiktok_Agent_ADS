@@ -20,6 +20,55 @@ logger = logging.getLogger("echotik_agent")
 
 COLLECTION_DIR = Path("market-reports", "apify")
 
+# Classificação deterministica de macro-nicho por palavra-chave.
+# Aplica primeiro no termo da coleta e, se ninguem casar, no titulo do item.
+_MACRO_KEYWORDS: list[tuple[str, tuple[str, ...]]] = [
+    ("Beleza e Cuidado Pessoal", (
+        "body splash", "perfume", "colonia", "skincare", "protetor solar", "serum", "sérum",
+        "maquiagem", "capilar", "cicapair", "cicaplast", "shampoo", "condicionador", "mascara",
+        "batom", "base facial", "blush", "secadora", "modelador", "escova", "creme", "oleo",
+    )),
+    ("Casa e Cozinha", (
+        "garrafa", "panela", "frigideira", "organizador", "lençol", "lencol", "tapete", "pote",
+        "toalha", "mangueira", "cortina", "edredom", "airfryer", "liquidificador", "cozinha",
+        "casa", "mesa", "cadeira", "prateleira",
+    )),
+    ("Moda e Acessórios", (
+        "calça", "calca", "camiseta", "blusa", "vestido", "bolsa", "mochila", "saia", "short",
+        "jaqueta", "moletom", "legging", "moda", "cinto", "oculos", "óculos", "relogio", "relógio",
+    )),
+    ("Esportes e Fitness", (
+        "tenis", "tênis", "esportiv", "fitness", "academia", "creatina", "whey", "hipercalorico",
+        "suplemento", "musculação", "musculacao", "yoga", "bike", "halter", "corda",
+    )),
+    ("Eletrônicos e Periféricos", (
+        "fone", "smartwatch", "relogio inteligente", "carregador", "cabo", "bluetooth", "caixa de som",
+        "powerbank", "camera", "câmera", "mouse", "teclado", "headset", "notebook", "celular",
+        "tablet", "ring light", "tripé", "tripe", "microfone", "ssd", "pendrive",
+    )),
+    ("Games e Hobbies", (
+        "game", "jogo", "console", "playstation", "xbox", "nintendo", "bets", "brinquedo",
+        "hobby", "taco", "bola",
+    )),
+]
+
+
+def _macro(texto: str) -> str:
+    t = texto.lower()
+    for macro, kws in _MACRO_KEYWORDS:
+        for kw in kws:
+            if kw in t:
+                return macro
+    return "Outros"
+
+
+def _classificar(termo: str, titulo: str) -> str:
+    m = _macro(termo)
+    if m != "Outros":
+        return m
+    return _macro(titulo)
+
+
 
 def _load_file(path: Path) -> dict | None:
     try:
@@ -43,9 +92,11 @@ def _item_product(it: dict, doc: dict) -> dict | None:
     seller = it.get("seller") if isinstance(it.get("seller"), dict) else {}
     rating = it.get("ratingAverage")
     scraped = it.get("scrapedAt") or doc.get("started_at")
+    macro = _classificar(str(doc.get("termo") or ""), title)
     return {
         # campos no formato do import do Hub (apiToProduct consome isso no front)
         "id": it.get("itemId") or it.get("id") or abs(hash(permalink)) % 10**9,
+        "macro": macro,
         "name": title,
         "price": round(float(price), 2),
         "originalPrice": it.get("originalPrice") if isinstance(it.get("originalPrice"), (int, float)) else None,
@@ -54,7 +105,8 @@ def _item_product(it: dict, doc: dict) -> dict | None:
         "seller": str(seller.get("storeName") or seller.get("nickname") or "sem dado"),
         "officialStore": bool(seller.get("isOfficialStore")),
         "soldQuantity": it.get("soldQuantity") if isinstance(it.get("soldQuantity"), (int, float)) else None,
-        "category": doc.get("termo") or "sem termo",
+        "category": macro,
+        "termo": doc.get("termo") or "sem termo",
         "seed": doc.get("seed") or "sem seed",
         "currency": it.get("currency") or "BRL",
         "coverUrl": it.get("thumbnailUrl"),

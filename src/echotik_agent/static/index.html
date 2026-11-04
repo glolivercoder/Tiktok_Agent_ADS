@@ -428,11 +428,12 @@ td .actions { display: flex; gap: 8px; justify-content: flex-end; align-items: c
       <div class="sec">
         <div class="sec-head">
           <h2>Top 10 por temperatura de vendas</h2>
-          <span class="meta">Índice EchoTok · Brasil · últimos 30 dias</span>
+          <span class="meta" id="topTempMeta">Índice EchoTok · Brasil · últimos 30 dias</span>
         </div>
         <div class="grid top">
           <div class="panel span7">
             <div class="rows" id="topTempList"></div>
+            <div class="hint" id="topTempFoot" style="margin-top:6px"></div>
             <div class="heat-scale"><span>45°C</span><span class="seg" aria-hidden="true"></span><span class="seg" aria-hidden="true"></span><span class="seg" aria-hidden="true"></span><span>100°C</span></div>
           </div>
           <div class="colstack span5">
@@ -601,12 +602,12 @@ td .actions { display: flex; gap: 8px; justify-content: flex-end; align-items: c
       <div class="sec" style="margin-top:24px">
         <div class="grid top">
           <div class="panel span7">
-            <header><h2>Tendência por nicho (12 meses)</h2><span class="meta">Índice de demanda</span></header>
+            <header><h2>Tend\u00EAncia por nicho (12 meses)</h2><span class="meta" id="mNichos1">Índice de demanda</span></header>
             <div class="legend" id="legendNichos" style="margin-bottom:10px"></div>
             <div class="chart" id="chartNichos"></div>
           </div>
           <div class="panel span5">
-            <header><h2>Score de oportunidade</h2><span class="meta">demanda menos concorrência</span></header>
+            <header><h2>Score de oportunidade</h2><span class="meta" id="mNichos2">demanda menos concorr\u00EAncia</span></header>
             <div class="table-wrap">
               <table id="tblScore" style="min-width:320px">
                 <thead><tr><th>Nicho</th><th class="n">Demanda</th><th class="n">Concorrência</th><th class="n">Score</th></tr></thead>
@@ -620,7 +621,7 @@ td .actions { display: flex; gap: 8px; justify-content: flex-end; align-items: c
       <div class="sec">
         <div class="grid top">
           <div class="panel span5">
-            <header><h2>Subnichos em aquecimento</h2><span class="meta">crescimento 30d · top 5 de 8</span></header>
+            <header><h2>Subnichos em aquecimento</h2><span class="meta" id="mNichos3">crescimento 30d \u00B7 top 5 de 8</span></header>
             <div class="chart" id="chartSubnichosNichos"></div>
           </div>
           <div class="panel span7">
@@ -1597,42 +1598,70 @@ RENDER.visao = function renderVisao() {
   const a = agg();
   const ca = campAgg();
   const fails = failGuard();
+  const fonteApify = state.fonte === 'apify';
   const hot = products.reduce((m, p) => (p.temp > m.temp ? p : m), products[0]);
   const fast = SUBNICHOS.reduce((m, s) => (s[1] > m[1] ? s : m), SUBNICHOS[0]);
 
-  $('#findingLine').innerHTML =
-    `Lideran\u00E7a: <strong>${esc(hot.nome)}</strong> a <strong class="m">${hot.temp}\u00B0C</strong> (${fmtSigned(hot.growth7)}% em 7d)` +
-    ` \u00B7 subnicho mais quente: <strong>${esc(fast[0])}</strong> <span class="m">${fmtPct(fast[1], 0)}</span>` +
-    (fails.length ? ` \u00B7 ${fails.length} campanhas abaixo do ROAS-alvo` : '');
+  if (fonteApify) {
+    const precos = products.map((p) => p.preco).filter((v) => v > 0).sort((x, y) => x - y);
+    const q = (f) => (precos.length ? precos[Math.max(0, Math.min(precos.length - 1, Math.round((precos.length - 1) * f)))] : 0);
+    const nOficial = products.filter((p) => p.oficial).length;
+    const macros = [...new Set(products.map((p) => p.categoria))].filter(Boolean);
+    $('#findingLine').innerHTML =
+      `Catálogo real: <strong>${fmtInt(products.length)}</strong> produtos do Mercado Livre BR via Apify` +
+      ` \u00B7 ${macros.length} macro-nichos \u00B7 p50 de preço ${fmtBRL2(q(0.5))}` +
+      (fails.length ? ` \u00B7 ${fails.length} campanhas abaixo do ROAS-alvo` : '');
+    $('#kpiVisao').innerHTML = [
+      kpiHTML('Produtos monitorados', fmtInt(products.length), `Meli \u00B7 piloto Apify (R5\u226420/run) \u00B7 ${macros.length} macro-nichos`, true),
+      kpiHTML('Pre\u00E7o mediano (p50)', fmtBRL2(q(0.5)), 'cat\u00E1logo inteiro \u00B7 sem dado de vendas'),
+      kpiHTML('Faixa p10\u2013p90', fmtBRL2(q(0.1)) + ' \u2013 ' + fmtBRL2(q(0.9)), 'dispers\u00E3o de pre\u00E7o do cat\u00E1logo'),
+      kpiHTML('Lojas oficiais', fmtPct(products.length ? (nOficial / products.length) * 100 : 0, 0), `${fmtInt(nOficial)} de ${fmtInt(products.length)} vendedores \u00B7 concorr\u00EAncia de marca`),
+      kpiHTML('Verba em ads (7d)', fmtBRL(ca.gasto), `receita rastreada ${fmtBRL(ca.receita)}`),
+      kpiHTML('ROAS m\u00E9dio (7d)', fmtNum1(ca.roas) + '\u00D7', `alvo 2,0\u00D7 \u00B7 ${fails.length ? `<span class="down">${fails.length} abaixo</span>` : '<span class="up">todas no alvo</span>'}`),
+    ].join('');
+  } else {
+    $('#findingLine').innerHTML =
+      `Lideran\u00E7a: <strong>${esc(hot.nome)}</strong> a <strong class="m">${hot.temp}\u00B0C</strong> (${fmtSigned(hot.growth7)}% em 7d)` +
+      ` \u00B7 subnicho mais quente: <strong>${esc(fast[0])}</strong> <span class="m">${fmtPct(fast[1], 0)}</span>` +
+      (fails.length ? ` \u00B7 ${fails.length} campanhas abaixo do ROAS-alvo` : '');
+    $('#kpiVisao').innerHTML = [
+      kpiHTML('GMV monitorado', fmtMi(a.gmv), `<span class="up">${fmtSigned(a.growth)}%</span> em 7d \u00B7 10 produtos`, true),
+      kpiHTML('Unidades vendidas', fmtInt(a.unidades), `m\u00E9dia ${fmtInt(a.unidades / 30)} un/dia`),
+      kpiHTML('Comiss\u00E3o m\u00E9dia', fmtBRL2(a.comissaoMedia) + ' <small>por un</small>', `potencial 30d: ${fmtMi(a.comissao)}`),
+      kpiHTML('Verba em ads (7d)', fmtBRL(ca.gasto), `receita rastreada ${fmtBRL(ca.receita)}`),
+      kpiHTML('ROAS m\u00E9dio (7d)', fmtNum1(ca.roas) + '\u00D7', `alvo 2,0\u00D7 \u00B7 ${fails.length ? `<span class="down">${fails.length} abaixo</span>` : '<span class="up">todas no alvo</span>'}`),
+    ].join('');
+  }
 
-  $('#stampVisao').textContent = 'Atualizado ' + state.stamp;
-
-  $('#kpiVisao').innerHTML = [
-    kpiHTML('GMV monitorado', fmtMi(a.gmv), `<span class="up">${fmtSigned(a.growth)}%</span> em 7d \u00B7 10 produtos`, true),
-    kpiHTML('Unidades vendidas', fmtInt(a.unidades), `m\u00E9dia ${fmtInt(a.unidades / 30)} un/dia`),
-    kpiHTML('Comiss\u00E3o m\u00E9dia', fmtBRL2(a.comissaoMedia) + ' <small>por un</small>', `potencial 30d: ${fmtMi(a.comissao)}`),
-    kpiHTML('Verba em ads (7d)', fmtBRL(ca.gasto), `receita rastreada ${fmtBRL(ca.receita)}`),
-    kpiHTML('ROAS m\u00E9dio (7d)', fmtNum1(ca.roas) + '\u00D7', `alvo 2,0\u00D7 \u00B7 ${fails.length ? `<span class="down">${fails.length} abaixo</span>` : '<span class="up">todas no alvo</span>'}`),
-  ].join('');
+  $('#stampVisao').textContent = 'Atualizado ' + state.stamp + (fonteApify ? ' \u00B7 fonte Apify\u00B7ML' : '');
 
   const ranked = [...products].sort((x, y) => y.temp - x.temp);
-  $('#topTempList').innerHTML = ranked.map((p, i) =>
+  $('#topTempList').innerHTML = ranked.slice(0, 10).map((p, i) =>
     `<a class="row" href="#/produto/${p.id}">` +
     `<span class="rank">${String(i + 1).padStart(2, '0')}</span>` +
-    `<span class="grow"><span class="name">${esc(p.nome)}</span><span class="sub2">${esc(p.categoria)} \u00B7 ${esc(p.subnicho)} \u00B7 GMV ${fmtMi(p.gmv)}</span></span>` +
+    `<span class="grow"><span class="name">${esc(p.nome)}</span><span class="sub2">${esc(p.categoria)} \u00B7 ${esc(p.subnicho)} \u00B7 ${fonteApify ? 'pre\u00E7o ' + fmtBRL2(p.preco) : 'GMV ' + fmtMi(p.gmv)}</span></span>` +
     tempHTML(p.temp) + '</a>').join('');
+  if (fonteApify) {
+    const footTop = $('#topTempFoot');
+    if (footTop) footTop.textContent = 'temp = proxy neutro (nota do ML + peso fixo): sem s\u00E9rie de vendas at\u00E9 a EchoTok voltar.';
+    const metaTop = $('#topTempMeta');
+    if (metaTop) metaTop.textContent = 'Cat\u00E1logo Apify\u00B7ML \u00B7 Brasil \u00B7 ordena por proxy de momentum (sem vendas)';
+  }
 
   const bands = [0, 0, 0]; /* frio, morno, quente */
   products.forEach((p) => { if (p.temp >= 85) bands[2]++; else if (p.temp >= 60) bands[1]++; else bands[0]++; });
   const cores = ['var(--chart-muted)', 'var(--warning)', 'var(--negative)'];
   $$('#view-visao .heat-scale .seg').forEach((el, i) => { el.style.flex = String(Math.max(bands[i], 0.15)); el.style.background = cores[i]; });
 
-  $('#seasonTitle').textContent = 'Sazonalidade do l\u00EDder \u00B7 ' + hot.nome;
-  if (hot.sazonal) {
+  $('#seasonTitle').textContent = fonteApify ? 'Sazonalidade \u00B7 sem s\u00E9rie real no piloto' : 'Sazonalidade do l\u00EDder \u00B7 ' + hot.nome;
+  if (hot.sazonal && !fonteApify) {
     Charts.line($('#chartSeasonOverview'), { labels: MONTHS, series: [{ name: 'Realizado e proje\u00E7\u00E3o', values: hot.sazonal }], height: 220, today: TODAY, todayLabel: 'hoje', endLabel: true, format: fmtInt });
+  } else if (fonteApify) {
+    $('#chartSeasonOverview').innerHTML = '<div class="empty">Sem s\u00E9rie hist\u00F3rica real \u2014 volumes aguardam a EchoTok.</div>';
+    $('#velocityMeta').textContent = 's\u00E9rie de vendas pendente (EchoTok)';
   }
   const dias = Array.from({ length: 14 }, (_, i) => String(13 + i));
-  if (hot.vel) {
+  if (hot.vel && !fonteApify) {
     Charts.bars($('#chartVelocityOverview'), { labels: dias, values: hot.vel, height: 220, highlight: 13, format: fmtInt });
     $('#velocityMeta').textContent = `${hot.nome.split(' ').slice(0, 3).join(' ')} \u00B7 m\u00E9dia ${fmtInt(hot.vel.reduce((x, y) => x + y, 0) / 14)} un/dia`;
   }
@@ -1647,7 +1676,13 @@ RENDER.visao = function renderVisao() {
       `<button class="btn small" type="button" data-diag="${c.id}">Diagnosticar</button></div>`).join('')
     : '<div class="empty">Nenhuma campanha fora do alvo neste momento.</div>';
 
-  Charts.barList($('#chartSubnichos'), SUBNICHOS.map(([label, v]) => ({ label, value: v })), { format: (v) => fmtPct(v, 0), thin: true });
+  if (fonteApify) {
+    const porMacro = {};
+    products.forEach((p) => { porMacro[p.categoria || 'Outros'] = (porMacro[p.categoria || 'Outros'] || 0) + 1; });
+    Charts.barList($('#chartSubnichos'), Object.entries(porMacro).sort((x, y) => y[1] - x[1]).map(([label, value]) => ({ label, value })), { format: (v) => fmtInt(v) + ' itens', thin: true });
+  } else {
+    Charts.barList($('#chartSubnichos'), SUBNICHOS.map(([label, v]) => ({ label, value: v })), { format: (v) => fmtPct(v, 0), thin: true });
+  }
 };
 
 RENDER.produtos = function renderProdutos() {
@@ -1770,15 +1805,77 @@ function tabAngulos() {
 }
 
 RENDER.nichos = function renderNichos() {
+  if (state.fonte === 'apify') return renderNichosApify();
+  const m1 = $('#mNichos1'), m2 = $('#mNichos2'), m3 = $('#mNichos3');
+  if (m1) m1.textContent = '\u00CDndice de demanda';
+  if (m2) m2.textContent = 'demanda menos concorr\u00EAncia';
+  if (m3) m3.textContent = 'crescimento 30d \u00B7 top 5 de 8';
   const comSerie = NICHES.filter((n) => n.serie);
   Charts.line($('#chartNichos'), { labels: MONTHS.slice(0, 12), series: comSerie.map((n) => ({ name: n.nome, values: n.serie })), height: 250, today: 11, todayLabel: 'hoje', legend: '#legendNichos', format: fmtInt });
   const ordem = [...NICHES].sort((x, y) => y.score - x.score);
+  $('#tblScore thead').innerHTML = '<tr><th>Nicho</th><th class="n">Demanda</th><th class="n">Concorr\u00EAncia</th><th class="n">Score</th></tr>';
   $('#tblScore tbody').innerHTML = ordem.map((n, i) =>
     `<tr${i === 0 ? ' aria-selected="true"' : ''}><td class="identity">${esc(n.nome)}</td>` +
     `<td class="n m">${n.demanda}</td><td class="n m">${n.conc}</td>` +
     `<td class="n m"${i === 0 ? ' style="color:var(--accent)"' : ''}>${n.score}</td></tr>`).join('');
   Charts.barList($('#chartSubnichosNichos'), SUBNICHOS.slice(0, 5).map(([label, v]) => ({ label, value: v })), { format: (v) => fmtPct(v, 0) });
 };
+
+/* Nichos no modo Apify·ML: agrega o catálogo real por macro-nicho.
+   Score = proxy transparente de projeto (sugestão de leitura): preços/descontos/notas
+   reais do ML; demanda e growth ficam "sem dado" até a EchoTok voltar. */
+function renderNichosApify() {
+  const m1 = $('#mNichos1'), m2 = $('#mNichos2'), m3 = $('#mNichos3');
+  if (m1) m1.textContent = 'sem s\u00E9rie hist\u00F3rica [-EchoTok]';
+  if (m2) m2.textContent = 'cat\u00E1logo Apify\u00B7ML (proxy de projeto)';
+  if (m3) m3.textContent = 'termos com mais itens no cat\u00E1logo';
+  $('#legendNichos').innerHTML = '';
+  $('#chartNichos').innerHTML = '<div class="empty">Sem s\u00E9rie hist\u00F3rica real [-EchoTok pendente]. A tabela ao lado usa o cat\u00E1logo Apify\u00B7ML coletado.</div>';
+
+  const g = {};
+  for (const p of products) {
+    const k = p.categoria || 'Outros';
+    g[k] = g[k] || { n: 0, precos: [], descontos: [], notas: [], oficial: 0 };
+    const r = g[k];
+    r.n++;
+    if (p.preco > 0) r.precos.push(p.preco);
+    const d = p.origem && p.origem.desconto;
+    if (typeof d === 'number') r.descontos.push(d);
+    const nota = p.sat * 5;
+    if (p.sat && p.sat !== 0.5) r.notas.push(nota);
+    else if (p.stars && p.stars !== 'sem avalia\u00E7\u00E3o') r.notas.push(parseFloat(String(p.stars).replace(',', '.')) || 0);
+    if (p.oficial) r.oficial++;
+  }
+
+  const rows = Object.entries(g).map(([nome, r]) => {
+    r.precos.sort((x, y) => x - y);
+    const p50 = r.precos.length ? r.precos[Math.floor((r.precos.length - 1) / 2)] : null;
+    const descMed = r.descontos.length ? r.descontos.reduce((a, b) => a + b, 0) / r.descontos.length : null;
+    const notaMed = r.notas.length ? r.notas.reduce((a, b) => a + b, 0) / r.notas.length : null;
+    const pctOficial = r.n ? (r.oficial / r.n) * 100 : 0;
+    /* normalizações com teto observado do catálogo: desconto 60%, nota 5,0 */
+    const descN = descMed == null ? 0 : Math.min(1, descMed / 60);
+    const notaN = notaMed == null ? 0 : notaMed / 5;
+    const conf = Math.min(1, r.n / 20); /* confiança de amostra: 20 itens = 1,0 */
+    const score = Math.round((0.35 * descN + 0.30 * (1 - pctOficial / 100) + 0.25 * notaN + 0.10 * conf) * 100);
+    return { nome, n: r.n, p50, descMed, notaMed, pctOficial, score };
+  }).sort((x, y) => y.score - x.score);
+
+  $('#tblScore thead').innerHTML = '<tr><th>Macro-nicho</th><th class="n">Itens</th><th class="n">p50 pre\u00E7o</th><th class="n">Desc. m\u00E9d.</th><th class="n">Nota m\u00E9d.</th><th class="n">% oficial</th><th class="n">Score</th></tr>';
+  $('#tblScore tbody').innerHTML = rows.map((r, i) =>
+    `<tr${i === 0 ? ' aria-selected="true"' : ''}><td class="identity">${esc(r.nome)}</td>` +
+    `<td class="n m">${fmtInt(r.n)}</td>` +
+    `<td class="n m">${r.p50 == null ? 'sem dado' : fmtBRL2(r.p50)}</td>` +
+    `<td class="n m">${r.descMed == null ? 'sem dado' : fmtPct(r.descMed, 0)}</td>` +
+    `<td class="n m">${r.notaMed == null ? 'sem dado' : fmtNum1(r.notaMed)}</td>` +
+    `<td class="n m">${fmtPct(r.pctOficial, 0)}</td>` +
+    `<td class="n m"${i === 0 ? ' style="color:var(--accent)"' : ''}>${r.score}</td></tr>`).join('') +
+    `<tr><td colspan="7" class="m" style="padding:8px 4px">score = 0,35\u00B7desconto + 0,30\u00B7(1\u2212oficial) + 0,25\u00B7nota + 0,10\u00B7confian\u00E7a(n\u226420). Proxy de projeto: demanda/growth pendentes da EchoTok.</td></tr>`;
+
+  const termos = {};
+  for (const p of products) termos[p.subnicho || 'sem termo'] = (termos[p.subnicho || 'sem termo'] || 0) + 1;
+  Charts.barList($('#chartSubnichosNichos'), Object.entries(termos).sort((x, y) => y[1] - x[1]).slice(0, 5).map(([label, value]) => ({ label, value })), { format: (v) => fmtInt(v) + ' itens' });
+}
 </script>
 
 <script>
@@ -2223,8 +2320,9 @@ function apifyItemToProduct(api) {
   return {
     id: apiId(api.id || api.permalink),
     nome: String(api.name || 'Produto Mercado Livre'),
-    categoria: String(api.category || 'Sem categoria'),
-    subnicho: String(api.category || 'Sem subnicho'),
+    categoria: String(api.category || 'Outros'),
+    subnicho: String(api.termo || api.category || 'Sem termo'),
+    oficial: !!api.officialStore,
     preco: price,
     unidades30: 0, // EchoTok sendo a fonte de volume; ML via Apify so traz preco/nota agora
     comissaoPct: 0, // comissao fica no painel de afiliados; nao se inventa
