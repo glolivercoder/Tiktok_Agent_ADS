@@ -193,21 +193,34 @@ def main() -> int:
         help="modo seeds: lista de termos de produto ex.: \"garrafa termica,ring light\"",
     )
     ap.add_argument("--per-seed", type=int, default=3, help="queries relacionadas por seed (modo seeds)")
+    ap.add_argument(
+        "--queries",
+        default="",
+        help="modo direto: roda essas queries no ML sem SerpApi ex.: \"body splash,perfume\"",
+    )
     args = ap.parse_args()
     max_items = args.max_items
 
     serp_key = env("SERPAPI_API_KEY")
     api_token = env("APIFY_API_TOKEN")
     actor = env("APIFY_ACTOR_MERCADO_LIVRE")
-    if not (serp_key and api_token and actor):
-        print("ERRO: precisa de SERPAPI_API_KEY, APIFY_API_TOKEN e APIFY_ACTOR_MERCADO_LIVRE no .env")
+    if not (api_token and actor):
+        print("ERRO: precisa de APIFY_API_TOKEN e APIFY_ACTOR_MERCADO_LIVRE no .env")
+        return 2
+    usa_serp = not args.queries.strip()
+    if usa_serp and not serp_key:
+        print("ERRO: modo Trending/Seeds pede SERPAPI_API_KEY (ou use --queries)")
         return 2
 
     actor = actor.replace("/", "~", 1)
 
     coletas: list[tuple[str, str]] = []  # (termo_ml, seed)
 
-    if args.seeds.strip():
+    if args.queries.strip():
+        q_list = [q.strip() for q in args.queries.split(",") if q.strip()]
+        print(f"[1/4] Modo direto (sem SerpApi): {len(q_list)} queries da pesquisa...")
+        coletas = [(q, "pesquisa-abacus") for q in q_list]
+    elif args.seeds.strip():
         seeds = [s.strip() for s in args.seeds.split(",") if s.strip()]
         print(f"[1/4] SerpApi: RELATED_QUERIES (Froogle) de {len(seeds)} seeds...")
         for seed in seeds:

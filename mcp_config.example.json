@@ -1,0 +1,21 @@
+{
+  "mcpServers": {
+    "aisa": {
+      "url": "https://mcp.aisa.one/mcp"
+    },
+    "rapidapi-fast-scrapers": {
+      "command": "npx",
+      "args": [
+        "mcp-remote",
+        "https://mcp.rapidapi.com",
+        "--header",
+        "x-api-host: fast-scrapers-data-hub.p.rapidapi.com",
+        "--header",
+        "x-api-key: ${RAPIDAPI_KEY}"
+      ],
+      "env": {
+        "RAPIDAPI_KEY": "YOUR_RAPIDAPI_KEY"
+      }
+    }
+  }
+}

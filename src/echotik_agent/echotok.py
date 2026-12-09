@@ -53,6 +53,18 @@ def _cover(raw: Any) -> str:
     return ""
 
 
+def build_auth_header(settings: Any) -> str:
+    import base64
+    key = getattr(settings, "echotok_api_key", "") or ""
+    if key.strip():
+        raw = key.strip() if ":" in key else f"{key.strip()}:"
+    else:
+        u = getattr(settings, "echotok_api_user", "") or ""
+        p = getattr(settings, "echotok_api_password", "") or ""
+        raw = f"{u}:{p}"
+    return "Basic " + base64.b64encode(raw.encode("utf-8")).decode("ascii")
+
+
 class EchoTokClient:
     def __init__(self, settings: Settings) -> None:
         self.base_url = str(

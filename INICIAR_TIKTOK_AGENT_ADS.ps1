@@ -182,6 +182,10 @@ Write-Host "  POST   /hermes/market/analyze   - Análise de mercado com LLM" -Fo
 Write-Host "  POST   /messaging/batches       - Cria lote para HITL" -ForegroundColor Gray
 Write-Host "  POST   /messaging/batches/{id}/approve - Aprova lote e agenda" -ForegroundColor Gray
 Write-Host "  GET    /messaging/queue/stats   - Stats da fila de envio" -ForegroundColor Gray
+Write-Host "  GET    /mercadolivre/status     - Status da API Mercado Livre" -ForegroundColor Gray
+Write-Host "  GET    /mercadolivre/search     - Busca produtos ML (preços e links)" -ForegroundColor Gray
+Write-Host "  GET    /mercadolivre/prices     - Análise de preços concorrentes (p10/p50/p90)" -ForegroundColor Gray
+Write-Host "  POST   /mercadolivre/sync-catalog - Sincroniza produtos ML no catálogo SQLite" -ForegroundColor Gray
 Write-Host ""
 Write-Host "📁 Dados:" -ForegroundColor Yellow
 Write-Host "  SQLite:      $DataDir\echotik.db" -ForegroundColor Gray

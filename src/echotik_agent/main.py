@@ -14,11 +14,14 @@ logging.basicConfig(
     handlers=[logging.StreamHandler(sys.stdout)],
 )
 logger = logging.getLogger("echotik.agent")
+import base64
+import uuid
+import httpx
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Annotated, Any, Optional
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -31,6 +34,9 @@ from .echotok import EchoTokClient, EchoTokError
 from .embedding import build_embedder
 from .hermes import HermesClient
 from .llm import LLMClient
+from .mercadolivre import MercadoLivreClient, MercadoLivreError
+from .aisa_client import AisaClient, AisaError, AisaResult
+from .sourcing import calculate_sourcing
 from .messaging import (
     MessageQueueScheduler,
     QueueConfig,
@@ -81,6 +87,8 @@ def create_app(
     llm: object | None = None,
     echotok: object | None = None,
     hermes: object | None = None,
+    mercadolivre: object | None = None,
+    aisa: object | None = None,
 ) -> FastAPI:
     cfg = settings or __import__("echotik_agent.config", fromlist=["load_settings"]).load_settings()
     st = store or Store(cfg.sqlite_path)
@@ -91,6 +99,12 @@ def create_app(
         rg = rag
     client = llm if llm is not None else LLMClient(cfg)
     tok = echotok if echotok is not None else EchoTokClient(cfg)
+    meli = mercadolivre if mercadolivre is not None else MercadoLivreClient(cfg)
+    aisa_inst = aisa if aisa is not None else AisaClient(
+        api_key=cfg.aisa_api_key,
+        base_url=cfg.aisa_base_url,
+        timeout_s=cfg.aisa_timeout_s,
+    )
     herm = hermes if hermes is not None else HermesClient(
         research_url=cfg.hermes_research_url,
         market_url=cfg.hermes_market_url,
@@ -106,12 +120,18 @@ def create_app(
     app.state.rag = rg
     app.state.llm = client
     app.state.echotok = tok
+    app.state.meli = meli
+    app.state.aisa = aisa_inst
     app.state.hermes = herm
     app.state.rate_limiter = limiter
 
     # ---------- servir frontend EchoHub (index.html + charts.js) ----------
     static_dir = Path(__file__).resolve().parent / "static"
     app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
+
+    uploads_dir = Path(cfg.data_dir) / "uploads"
+    uploads_dir.mkdir(parents=True, exist_ok=True)
+    app.mount("/uploads", StaticFiles(directory=str(uploads_dir)), name="uploads")
 
     @app.get("/", include_in_schema=False)
     async def frontend_root() -> FileResponse:
@@ -373,28 +393,585 @@ def create_app(
             )
         return {"ok": True, "url": str(request.base_url).rstrip("/"), "token": cfg.token}
 
-    # ---------- Apify (Mercado Livre via piloto) ----------
+    # ---------- Apify / Mercado Livre (catálogo integrado) ----------
     @app.get("/apify/import")
     async def apify_import(request: Request, _: None = Depends(require_token)) -> dict:
         data = apify_ml.collect(cfg.data_dir)
-        if not data.get("ok"):
-            raise HTTPException(
-                status_code=404,
-                detail={"error": data.get("error", "APIFY_EMPTY"), "message": data.get("message", "sem coletas")},
-            )
+        if data.get("ok"):
+            st.upsert_apify_products(data.get("products", []))
+        else:
+            data = {"ok": True, "coletas": [], "products": []}
+
+        # Carrega os produtos consolidados no SQLite (inclui coletas do piloto e live da API oficial ML)
+        db_products = st.list_apify_products(limit=500)
+        if db_products:
+            data["products"] = db_products
+            data["count"] = len(db_products)
+            data["ok"] = True
+
         audit_request(
             request,
             "apify_import",
             {"count": data.get("count", 0), "coletas": len(data.get("coletas", []))},
         )
-        saved = st.upsert_apify_products(data.get("products", []))
-        data["db"] = {"saved": saved, **st.count_apify_products()}
+        data["db"] = st.count_apify_products()
         return data
 
     @app.get("/apify/db")
     async def apify_db(_: None = Depends(require_token)) -> dict:
         """Contagem do catálogo persistido no SQLite (checagem A/B do import)."""
         return {"ok": True, **st.count_apify_products()}
+
+    # ---------- Mercado Livre API (Pesquisa de Preços & Análise de Produtos) ----------
+    @app.get("/mercadolivre/status")
+    async def meli_status(_: None = Depends(require_token)) -> dict:
+        """Retorna se a API oficial do Mercado Livre está configurada e pronta."""
+        return {"ok": True, **meli.status()}
+
+    @app.get("/mercadolivre/search")
+    async def meli_search(
+        q: str,
+        limit: int = 20,
+        offset: int = 0,
+        sort: str | None = None,
+        category: str | None = None,
+        request: Request = None,
+        _: None = Depends(require_token),
+    ) -> dict:
+        """Busca produtos no Mercado Livre com preços, vendedores e links."""
+        try:
+            res = await meli.search(query=q, limit=limit, offset=offset, sort=sort, category=category)
+            if request:
+                audit_request(request, "mercadolivre_search", {"q": q, "count": res.get("count", 0)})
+            return {"ok": True, **res}
+        except MercadoLivreError as exc:
+            raise HTTPException(status_code=exc.status, detail={"error": "MERCADOLIVRE_ERROR", "message": str(exc)})
+
+    @app.get("/mercadolivre/prices")
+    async def meli_prices(
+        q: str,
+        limit: int = 30,
+        request: Request = None,
+        _: None = Depends(require_token),
+    ) -> dict:
+        """Análise estatística de preços (p10, mediana, p90, frete grátis, descontos e sugestão de preço)."""
+        try:
+            res = await meli.analyze_prices(query=q, limit=limit)
+            if request:
+                audit_request(request, "mercadolivre_prices", {"q": q, "totalAnalyzed": res.get("totalAnalyzed", 0)})
+            return res
+        except MercadoLivreError as exc:
+            raise HTTPException(status_code=exc.status, detail={"error": "MERCADOLIVRE_ERROR", "message": str(exc)})
+
+    @app.get("/mercadolivre/items/{item_id}")
+    async def meli_item(
+        item_id: str,
+        include_description: bool = True,
+        _: None = Depends(require_token),
+    ) -> dict:
+        """Consulta detalhes completos e descrição de um produto por ID do ML."""
+        try:
+            item = await meli.get_item(item_id)
+            desc = ""
+            if include_description:
+                desc = await meli.get_item_description(item_id)
+            return {"ok": True, "item": item, "description": desc}
+        except MercadoLivreError as exc:
+            raise HTTPException(status_code=exc.status, detail={"error": "MERCADOLIVRE_ERROR", "message": str(exc)})
+
+    @app.get("/mercadolivre/trends")
+    async def meli_trends(_: None = Depends(require_token)) -> dict:
+        """Retorna as palavras-chave em alta em tempo real no Mercado Livre Brasil."""
+        trends = await meli.get_trends()
+        return {"ok": True, "count": len(trends), "trends": trends}
+
+    @app.post("/mercadolivre/sync-catalog")
+    async def meli_sync_catalog(
+        body: dict,
+        request: Request,
+        _: None = Depends(require_token),
+    ) -> dict:
+        """Sincroniza produtos pesquisados no Mercado Livre diretamente no catálogo SQLite local."""
+        q = str(body.get("q") or "").strip()
+        limit = int(body.get("limit") or 30)
+        if not q:
+            raise HTTPException(status_code=400, detail={"error": "EMPTY_QUERY", "message": "Parâmetro 'q' é obrigatório"})
+        try:
+            res = await meli.search(query=q, limit=limit)
+            products = res.get("products", [])
+            saved = st.upsert_apify_products(products)
+            audit_request(request, "mercadolivre_sync_catalog", {"q": q, "saved": saved, "total": len(products)})
+            return {
+                "ok": True,
+                "query": q,
+                "count": len(products),
+                "saved": saved,
+                "db": st.count_apify_products(),
+            }
+        except MercadoLivreError as exc:
+            raise HTTPException(status_code=exc.status, detail={"error": "MERCADOLIVRE_ERROR", "message": str(exc)})
+
+    @app.post("/mercadolivre/sync-live")
+    async def meli_sync_live(
+        body: dict | None = None,
+        request: Request = None,
+        _: None = Depends(require_token),
+    ) -> dict:
+        """Sincroniza múltiplos termos em alta no Mercado Livre usando a API oficial."""
+        body = body or {}
+        queries = body.get("queries")
+        if not queries or not isinstance(queries, list):
+            trends = await meli.get_trends()
+            queries = [t["keyword"] for t in trends[:5]] if trends else ["fone bluetooth", "garrafa termica", "smartwatch", "creatina"]
+
+        total_saved = 0
+        collected_queries = []
+        for q in queries[:6]:
+            q_str = str(q).strip()
+            if not q_str:
+                continue
+            try:
+                res = await meli.search(query=q_str, limit=10)
+                prods = res.get("products", [])
+                if prods:
+                    saved = st.upsert_apify_products(prods)
+                    total_saved += saved
+                    collected_queries.append({"termo": q_str, "produtos": len(prods)})
+                await asyncio.sleep(0.3)
+            except Exception as e:
+                logger.warning("mercadolivre.sync_live_erro_termo", extra={"termo": q_str, "erro": str(e)})
+
+        if request:
+            audit_request(request, "mercadolivre_sync_live", {"queries": queries, "total_saved": total_saved})
+
+        return {
+            "ok": True,
+            "queries": collected_queries,
+            "totalSaved": total_saved,
+            "db": st.count_apify_products(),
+        }
+
+    @app.get("/catalog/products")
+    async def get_catalog_products(
+        channel: str | None = None,
+        limit: int = 500,
+        _: None = Depends(require_token),
+    ) -> dict:
+        """Retorna os produtos do catálogo com identificação de canal (tiktok vs mercadolivre vs amazon)."""
+        all_products = st.list_apify_products(limit=limit)
+        if channel and channel != "todos":
+            filtered = [p for p in all_products if p.get("channel") == channel]
+        else:
+            filtered = all_products
+
+        counts = {
+            "total": len(all_products),
+            "tiktok": len([p for p in all_products if p.get("channel") == "tiktok"]),
+            "mercadolivre": len([p for p in all_products if p.get("channel") == "mercadolivre"]),
+            "amazon": len([p for p in all_products if p.get("channel") == "amazon"]),
+        }
+
+        return {
+            "ok": True,
+            "count": len(filtered),
+            "counts": counts,
+            "products": filtered,
+            "mercadolivre": filtered,  # retrocompatibilidade
+        }
+
+    # ---------- AIsa (aisa.one) - Hub Unificado de Dados, TikTok Shop & Leads ----------
+    @app.get("/aisa/status")
+    async def aisa_status(_: None = Depends(require_token)) -> dict:
+        """Status e conectividade da API AIsa."""
+        return {
+            "ok": True,
+            "configured": aisa_inst.is_configured,
+            "base_url": aisa_inst.base_url,
+            "mcp_url": cfg.aisa_mcp_url,
+        }
+
+    @app.get("/aisa/tiktok/hot")
+    async def aisa_tiktok_hot(
+        category_id: str = "",
+        page: int = 1,
+        page_size: int = 20,
+        _: None = Depends(require_token),
+    ) -> dict:
+        """Busca produtos hot-selling no TikTok Shop via AIsa."""
+        res = await aisa_inst.get_hot_selling_products(category_id=category_id, page=page, page_size=page_size)
+        if not res.ok:
+            raise HTTPException(status_code=res.status or 502, detail={"error": "AISA_ERROR", "message": res.error})
+        return {"ok": True, "data": res.data}
+
+    @app.get("/aisa/tiktok/search")
+    async def aisa_tiktok_search(
+        keyword: str,
+        page: int = 1,
+        page_size: int = 20,
+        _: None = Depends(require_token),
+    ) -> dict:
+        """Busca produtos no TikTok Shop por palavra-chave via AIsa."""
+        res = await aisa_inst.search_tiktok_shop(keyword=keyword, page=page, page_size=page_size)
+        if not res.ok:
+            raise HTTPException(status_code=res.status or 502, detail={"error": "AISA_ERROR", "message": res.error})
+        return {"ok": True, "data": res.data}
+
+    @app.get("/aisa/trends/hashtags")
+    async def aisa_trends_hashtags(
+        country_code: str = "BR",
+        _: None = Depends(require_token),
+    ) -> dict:
+        """Hashtags em alta no TikTok Ads via AIsa."""
+        res = await aisa_inst.get_trending_hashtags(country_code=country_code)
+        if not res.ok:
+            raise HTTPException(status_code=res.status or 502, detail={"error": "AISA_ERROR", "message": res.error})
+        return {"ok": True, "data": res.data}
+
+    @app.get("/aisa/leads/search")
+    async def aisa_leads_search(
+        keywords: str = "",
+        title: str = "",
+        limit: int = 25,
+        _: None = Depends(require_token),
+    ) -> dict:
+        """Busca decisores e contatos B2B via Apollo na AIsa."""
+        titles = [title] if title else None
+        res = await aisa_inst.search_leads_apollo(person_titles=titles, keywords=keywords, limit=limit)
+        if not res.ok:
+            raise HTTPException(status_code=res.status or 502, detail={"error": "AISA_ERROR", "message": res.error})
+        return {"ok": True, "data": res.data}
+
+    @app.get("/aisa/creators/email")
+    async def aisa_creator_email(
+        username: str,
+        _: None = Depends(require_token),
+    ) -> dict:
+        """Busca e-mail de criador TikTok/Instagram via WaveInflu na AIsa."""
+        res = await aisa_inst.find_creator_email(username=username)
+        if not res.ok:
+            raise HTTPException(status_code=res.status or 502, detail={"error": "AISA_ERROR", "message": res.error})
+        return {"ok": True, "data": res.data}
+
+    @app.get("/aisa/cnpj/{tax_id}")
+    async def aisa_cnpj_lookup(
+        tax_id: str,
+        _: None = Depends(require_token),
+    ) -> dict:
+        """Consulta dados cadastrais de empresa brasileira via CNPJá na AIsa."""
+        res = await aisa_inst.lookup_cnpj(tax_id)
+        if not res.ok:
+            raise HTTPException(status_code=res.status or 502, detail={"error": "AISA_ERROR", "message": res.error})
+        return {"ok": True, "data": res.data}
+
+    @app.post("/aisa/sync-tiktok-shop")
+    async def aisa_sync_tiktok_shop(
+        body: dict | None = None,
+        request: Request = None,
+        _: None = Depends(require_token),
+    ) -> dict:
+        """Sincroniza produtos reais do TikTok Shop da AIsa no catálogo SQLite."""
+        req_body = body or {}
+        keyword = req_body.get("keyword", "")
+        if keyword:
+            res = await aisa_inst.search_tiktok_shop(keyword=keyword, page=1, page_size=30)
+        else:
+            res = await aisa_inst.get_hot_selling_products(page=1, page_size=30)
+
+        if not res.ok:
+            raise HTTPException(status_code=res.status or 502, detail={"error": "AISA_ERROR", "message": res.error})
+
+        raw_items = []
+        if isinstance(res.data, dict):
+            raw_items = res.data.get("products") or res.data.get("items") or res.data.get("data") or []
+        elif isinstance(res.data, list):
+            raw_items = res.data
+
+        normalized = []
+        for it in raw_items:
+            if isinstance(it, dict):
+                norm = AisaClient.normalize_tiktok_shop_product(it)
+                normalized.append({
+                    "permalink": norm["product_url"] or f"https://shop.tiktok.com/view/product/{norm['id']}",
+                    "name": norm["title"],
+                    "price": norm["price"],
+                    "category": norm["category"],
+                    "macro": "TikTok Shop",
+                    "seed": "tiktok",
+                    "source": {"actor": "aisa_tikhub", "runId": "live_sync"},
+                    "soldQuantity": norm["sales_30d"],
+                })
+
+        saved = st.upsert_apify_products(normalized) if normalized else 0
+        if request:
+            audit_request(request, "aisa_sync_tiktok_shop", {"keyword": keyword, "saved": saved, "total": len(normalized)})
+
+        return {
+            "ok": True,
+            "keyword": keyword,
+            "totalFound": len(normalized),
+            "saved": saved,
+            "db": st.count_apify_products(),
+        }
+
+    @app.get("/aisa/amazon/search")
+    async def aisa_amazon_search(
+        keyword: str,
+        depth: int = 20,
+        _: None = Depends(require_token),
+    ) -> dict:
+        """Busca produtos na Amazon via AIsa (DataForSEO)."""
+        res = await aisa_inst.search_amazon_products(keyword=keyword, depth=depth)
+        if not res.ok:
+            raise HTTPException(status_code=res.status or 502, detail={"error": "AISA_ERROR", "message": res.error})
+        return {"ok": True, "data": res.data}
+
+    @app.post("/aisa/sync-amazon")
+    async def aisa_sync_amazon(
+        body: dict | None = None,
+        request: Request = None,
+        _: None = Depends(require_token),
+    ) -> dict:
+        """Sincroniza produtos da Amazon via AIsa no catálogo SQLite."""
+        req_body = body or {}
+        keyword = req_body.get("keyword", "mais vendidos")
+        res = await aisa_inst.search_amazon_products(keyword=keyword, depth=req_body.get("depth", 25))
+        if not res.ok:
+            raise HTTPException(status_code=res.status or 502, detail={"error": "AISA_ERROR", "message": res.error})
+
+        raw_items = []
+        if isinstance(res.data, list) and res.data:
+            first = res.data[0]
+            if isinstance(first, dict):
+                tasks = first.get("tasks", [])
+                for t in tasks:
+                    for r in t.get("result", []):
+                        raw_items.extend(r.get("items", []))
+        elif isinstance(res.data, dict):
+            raw_items = res.data.get("items") or res.data.get("products") or []
+
+        normalized = []
+        for it in raw_items:
+            if isinstance(it, dict):
+                norm = AisaClient.normalize_amazon_product(it)
+                normalized.append({
+                    "permalink": norm["product_url"] or f"https://www.amazon.com.br/dp/{norm['id']}",
+                    "name": norm["title"],
+                    "price": norm["price"],
+                    "category": norm["category"],
+                    "macro": "Amazon",
+                    "seed": "amazon",
+                    "source": {"actor": "aisa_amazon", "runId": "live_sync"},
+                    "soldQuantity": norm["sales_30d"],
+                })
+
+        saved = st.upsert_apify_products(normalized) if normalized else 0
+        if request:
+            audit_request(request, "aisa_sync_amazon", {"keyword": keyword, "saved": saved, "total": len(normalized)})
+
+        return {
+            "ok": True,
+            "keyword": keyword,
+            "totalFound": len(normalized),
+            "saved": saved,
+            "db": st.count_apify_products(),
+        }
+
+    @app.get("/aisa/ads/intelligence")
+    async def aisa_ads_intelligence(
+        query: str = "",
+        domain: str = "",
+        _: None = Depends(require_token),
+    ) -> dict:
+        """Inteligência de criativos e anúncios de concorrentes via Foreplay no AIsa."""
+        res = await aisa_inst.get_ad_intelligence(brand_domain=domain, query=query)
+        if not res.ok:
+            raise HTTPException(status_code=res.status or 502, detail={"error": "AISA_ERROR", "message": res.error})
+        return {"ok": True, "data": res.data}
+
+    # ---------- Sourcing & Análise de Margem (Nacional vs Importação) ----------
+    @app.post("/sourcing/analyze-margin")
+    async def analyze_sourcing_margin(
+        body: dict,
+        _: None = Depends(require_token),
+    ) -> dict:
+        """Calcula margem detalhada comparando fornecedor nacional vs importação com impostos (II+ICMS)."""
+        price = float(body.get("selling_price") or 79.90)
+        channel = str(body.get("channel") or "tiktok")
+        nat_cost = float(body["national_cost"]) if body.get("national_cost") is not None else None
+        imp_cost = float(body["import_cost_cny"]) if body.get("import_cost_cny") is not None else None
+        moq = int(body.get("moq") or 50)
+        weight = float(body.get("weight_kg") or 0.25)
+
+        analysis = calculate_sourcing(
+            selling_price=price,
+            channel=channel,
+            national_cost=nat_cost,
+            import_cost_cny=imp_cost,
+            moq=moq,
+            weight_kg=weight,
+        )
+        return {"ok": True, **analysis.to_dict()}
+
+    # ---------- Visual Product Search (Busca por Foto via Câmera/Galeria + AIsa & ML) ----------
+    async def _upload_to_catbox(image_bytes: bytes, filename: str) -> str:
+        """Envia imagem para Catbox temporário para gerar URL pública acessível para AIsa."""
+        try:
+            async with httpx.AsyncClient(timeout=15.0) as client:
+                files = {"fileToUpload": (filename, image_bytes, "image/jpeg")}
+                data = {"reqtype": "fileupload"}
+                res = await client.post(
+                    "https://catbox.moe/user/api.php",
+                    data=data,
+                    files=files,
+                    headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"},
+                )
+                if res.is_success and res.text.startswith("http"):
+                    return res.text.strip()
+        except Exception as exc:
+            logger.warning("Falha ao subir imagem para Catbox: %s", exc)
+        return ""
+
+    @app.post("/visual-search/scan")
+    async def visual_search_scan(
+        request: Request,
+        file: UploadFile | None = File(None),
+        image_url: str | None = Form(None),
+        channel: str | None = Form("todos"),
+        _: None = Depends(require_token),
+    ) -> dict:
+        """Busca produtos visualmente a partir de foto tirada na câmera ou enviada da galeria."""
+        content_type = request.headers.get("content-type", "")
+        req_channel = channel or "todos"
+        target_image_url = ""
+        filename = f"upload_{uuid.uuid4().hex[:10]}.jpg"
+
+        if "application/json" in content_type:
+            try:
+                body_json = await request.json()
+                target_image_url = str(body_json.get("image_url") or "").strip()
+                req_channel = str(body_json.get("channel") or req_channel).strip().lower()
+                b64_data = body_json.get("image_base64")
+                if b64_data:
+                    if "," in b64_data:
+                        b64_data = b64_data.split(",", 1)[1]
+                    img_bytes = base64.b64decode(b64_data)
+                    local_path = uploads_dir / filename
+                    local_path.write_bytes(img_bytes)
+                    target_image_url = await _upload_to_catbox(img_bytes, filename)
+            except Exception as e:
+                logger.warning("Erro lendo JSON de busca visual: %s", e)
+
+        elif file:
+            try:
+                img_bytes = await file.read()
+                fname = file.filename or filename
+                local_path = uploads_dir / f"{uuid.uuid4().hex[:8]}_{fname}"
+                local_path.write_bytes(img_bytes)
+                target_image_url = await _upload_to_catbox(img_bytes, fname)
+            except Exception as e:
+                logger.warning("Erro lendo arquivo enviado: %s", e)
+
+        elif image_url:
+            target_image_url = image_url.strip()
+
+        if not target_image_url:
+            return {
+                "ok": False,
+                "error": "Nenhuma imagem válida recebida (envie uma foto via câmera, arquivo ou URL pública).",
+                "results": [],
+            }
+
+        channels_data: dict[str, list[dict]] = {
+            "amazon": [],
+            "tiktok": [],
+            "1688": [],
+            "mercadolivre": [],
+        }
+        all_products: list[dict] = []
+        detected_keywords: list[str] = []
+
+        # 1. Busca na Amazon por Imagem (AIsa)
+        if req_channel in ("todos", "amazon"):
+            try:
+                amz_res = await aisa_inst.search_amazon_by_image(target_image_url, country="US", limit=10)
+                if amz_res.ok and amz_res.data:
+                    raw_items = amz_res.data.get("result", {}).get("items") or []
+                    for it in raw_items:
+                        norm = aisa_inst.normalize_visual_item(it, channel="amazon")
+                        channels_data["amazon"].append(norm)
+                        all_products.append(norm)
+                        if norm.get("title") and len(detected_keywords) < 5:
+                            detected_keywords.append(norm["title"])
+            except Exception as exc:
+                logger.warning("Erro visual search Amazon: %s", exc)
+
+        # 2. Busca no TikTok Shop por Imagem (AIsa)
+        if req_channel in ("todos", "tiktok"):
+            try:
+                tt_res = await aisa_inst.search_tiktok_shop_by_image(target_image_url, country="BR", limit=10)
+                if tt_res.ok and tt_res.data:
+                    raw_items = tt_res.data.get("result", {}).get("items") or []
+                    for it in raw_items:
+                        norm = aisa_inst.normalize_visual_item(it, channel="tiktok")
+                        channels_data["tiktok"].append(norm)
+                        all_products.append(norm)
+                        if norm.get("title") and len(detected_keywords) < 5:
+                            detected_keywords.append(norm["title"])
+            except Exception as exc:
+                logger.warning("Erro visual search TikTok Shop: %s", exc)
+
+        # 3. Busca no 1688 Fábrica China por Imagem (AIsa)
+        if req_channel in ("todos", "1688"):
+            try:
+                c1688_res = await aisa_inst.search_1688_by_image(target_image_url, country="CN", limit=10)
+                if c1688_res.ok and c1688_res.data:
+                    raw_items = c1688_res.data.get("result", {}).get("items") or []
+                    for it in raw_items:
+                        norm = aisa_inst.normalize_visual_item(it, channel="1688")
+                        channels_data["1688"].append(norm)
+                        all_products.append(norm)
+            except Exception as exc:
+                logger.warning("Erro visual search 1688: %s", exc)
+
+        # 4. Mercado Livre: pesquisa no ML pelos termos identificados
+        query_meli = ""
+        if detected_keywords:
+            words = [w for w in detected_keywords[0].replace("-", " ").replace("|", " ").split() if len(w) > 2]
+            query_meli = " ".join(words[:4])
+
+        if query_meli and req_channel in ("todos", "mercadolivre"):
+            try:
+                ml_res = await meli.search(query=query_meli, limit=10)
+                if ml_res.get("items"):
+                    for m_it in ml_res["items"]:
+                        norm_m = {
+                            "id": f"visual_ml_{m_it.get('id')}",
+                            "title": m_it.get("name") or m_it.get("title"),
+                            "price": m_it.get("price") or 0.0,
+                            "currency": "BRL",
+                            "price_brl": m_it.get("price") or 0.0,
+                            "image_url": m_it.get("coverUrl") or m_it.get("thumbnail") or "",
+                            "product_url": m_it.get("permalink") or "",
+                            "channel": "mercadolivre",
+                            "channel_label": "Mercado Livre",
+                            "seller": m_it.get("seller") or "",
+                            "free_shipping": m_it.get("freeShipping", False),
+                        }
+                        channels_data["mercadolivre"].append(norm_m)
+                        all_products.append(norm_m)
+            except Exception as exc:
+                logger.warning("Erro ao cruzar com Mercado Livre: %s", exc)
+
+        return {
+            "ok": True,
+            "image_url": target_image_url,
+            "query_detected": query_meli,
+            "total_matches": len(all_products),
+            "counts": {k: len(v) for k, v in channels_data.items()},
+            "channels": channels_data,
+            "products": all_products,
+        }
+
 
     # ---------- Hermes (pesquisa/mercado) ----------
     @app.get("/hermes/health")

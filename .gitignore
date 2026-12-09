@@ -13,6 +13,10 @@ secrets.*
 *.cer
 config.local.*
 local.settings.json
+mcp_config*.json
+!mcp_config.example.json
+*.txt
+!.gitkeep
 
 # Dados locais / RAG / SQLite
 data/*
@@ -44,3 +48,5 @@ build/
 .DS_Store
 Thumbs.db
 *.log
+*.zip
+*.tmp

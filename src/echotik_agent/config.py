@@ -88,6 +88,13 @@ class Settings:
     echotok_region: str = "BR"
     echotok_timeout_s: float = 15.0
     echotok_daily_limit: int = 50
+    # Mercado Livre API
+    mercadolivre_access_token: str = ""
+    mercadolivre_site_id: str = "MLB"
+    mercadolivre_client_id: str = ""
+    mercadolivre_client_secret: str = ""
+    mercadolivre_base_url: str = "https://api.mercadolibre.com"
+    mercadolivre_timeout_s: float = 15.0
     max_rag_hits: int = 5
     allow_unauthenticated_health: bool = True
     # LLM (OmniRoute primeiro, OpenRouter como fallback)
@@ -104,6 +111,15 @@ class Settings:
     cors_origins: str = "*"
     rate_limit_per_min: int = 120
     rate_limit_burst: int = 30
+    # RapidAPI Fast Scrapers Data Hub
+    rapidapi_key: str = ""
+    rapidapi_host: str = "fast-scrapers-data-hub.p.rapidapi.com"
+    rapidapi_base_url: str = "https://fast-scrapers-data-hub.p.rapidapi.com"
+    # AIsa (aisa.one) - Hub Unificado de Dados, TikTok Shop e Leads
+    aisa_api_key: str = ""
+    aisa_base_url: str = "https://api.aisa.one/apis/v1"
+    aisa_mcp_url: str = "https://mcp.aisa.one/mcp"
+    aisa_timeout_s: float = 30.0
 
     @classmethod
     def from_env(cls, data_dir: Path | None = None) -> "Settings":
@@ -177,6 +193,16 @@ class Settings:
             echotok_region=_env_str("ECHOTIK_REGION", "BR"),
             echotok_timeout_s=_env_float("ECHOTIK_API_TIMEOUT", 15.0, 1.0, 60.0),
             echotok_daily_limit=_env_int("ECHOTIK_API_DAILY_LIMIT", 50, 1, 10_000),
+            mercadolivre_access_token=(
+                os.environ.get("MERCADOLIVRE_ACCESS_TOKEN", "")
+                or os.environ.get("MELI_ACCESS_TOKEN", "")
+                or os.environ.get("MERCADOLIVRE_API_KEY", "")
+            ).strip(),
+            mercadolivre_site_id=_env_str("MERCADOLIVRE_SITE_ID", "MLB"),
+            mercadolivre_client_id=os.environ.get("MERCADOLIVRE_CLIENT_ID", "").strip(),
+            mercadolivre_client_secret=os.environ.get("MERCADOLIVRE_CLIENT_SECRET", "").strip(),
+            mercadolivre_base_url=_env_str("MERCADOLIVRE_BASE_URL", "https://api.mercadolibre.com"),
+            mercadolivre_timeout_s=_env_float("MERCADOLIVRE_TIMEOUT", 15.0, 1.0, 60.0),
             hermes_timeout_s=_env_float("HERMES_HTTP_TIMEOUT", 15.0, 1.0, 60.0),
             hermes_market_timeout_s=_env_float("HERMES_MARKET_TIMEOUT", 90.0, 10.0, 300.0),
             max_rag_hits=_env_int("ECHOTIK_MAX_RAG_HITS", 5, 1, 20),
@@ -196,6 +222,15 @@ class Settings:
             cors_origins=_env_str("ECHOTIK_CORS_ORIGINS", "*"),
             rate_limit_per_min=_env_int("ECHOTIK_RATE_LIMIT_PER_MIN", 120, 0, 10_000),
             rate_limit_burst=_env_int("ECHOTIK_RATE_LIMIT_BURST", 30, 1, 10_000),
+            # RapidAPI Fast Scrapers Data Hub
+            rapidapi_key=os.environ.get("RAPIDAPI_KEY", "").strip(),
+            rapidapi_host=_env_str("RAPIDAPI_HOST", "hectorlebrun-fast-scrapers-data-hub.p.rapidapi.com"),
+            rapidapi_base_url=_env_str("RAPIDAPI_BASE_URL", "https://hectorlebrun-fast-scrapers-data-hub.p.rapidapi.com"),
+            # AIsa (aisa.one)
+            aisa_api_key=os.environ.get("AISA_API_KEY", "").strip(),
+            aisa_base_url=_env_str("AISA_BASE_URL", "https://api.aisa.one/apis/v1"),
+            aisa_mcp_url=_env_str("AISA_MCP_URL", "https://mcp.aisa.one/mcp"),
+            aisa_timeout_s=_env_float("AISA_TIMEOUT", 30.0, 1.0, 120.0),
         )
 
 

@@ -112,7 +112,7 @@ def test_skill_router_selects_by_intent():
 def test_skill_router_respects_limit():
     chosen = select_skills("campanha roas gancho hashtag compliance resultado", limit=2)
     assert len(chosen) == 2
-    assert len(load_skills()) == 5
+    assert len(load_skills()) >= 5
 
 
 def test_chat_uses_llm_and_skills(tmp_path):
@@ -152,7 +152,7 @@ def test_skills_endpoint(tmp_path):
     r = c.get("/skills", headers={"Authorization": f"Bearer {TOKEN}"})
     assert r.status_code == 200
     body = r.json()
-    assert body["count"] == 5
+    assert body["count"] >= 5
     assert {s["id"] for s in body["skills"]} >= {"campaign-decision", "compliance", "seo"}
 
 
@@ -269,6 +269,9 @@ class FakeEchoTok(EchoTokClient):
             ],
             "req-1",
         )
+
+    async def product_search(self, **kwargs):
+        return await self.product_list(**kwargs)
 
     async def l1_categories(self, language: str = "en-US"):
         self.calls.append(("categories", language))

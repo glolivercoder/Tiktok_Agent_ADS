@@ -140,6 +140,23 @@ if ($k) {
     Write-Host "Context7: $(Mask-Key $k)" -ForegroundColor Green
 }
 
+# Mercado Livre API
+$meliFiles = @(
+    "$SourceRoot\MercadoLivre\mercadolivre.txt",
+    "$SourceRoot\MercadoLivre\meli.txt",
+    "$SourceRoot\Mercado Livre\mercadolivre.txt",
+    "$SourceRoot\Mercado Livre\meli.txt",
+    "$SourceRoot\Meli\meli.txt"
+)
+foreach ($f in $meliFiles) {
+    $k = Get-KeyFromFile $f
+    if ($k) {
+        $keys['MERCADOLIVRE_ACCESS_TOKEN'] = $k
+        Write-Host "Mercado Livre: $(Mask-Key $k) [$(Split-Path $f -Leaf)]" -ForegroundColor Green
+        break
+    }
+}
+
 # Token local do agente (gera novo se não existir)
 if (-not $keys.ContainsKey('ECHOTIK_AGENT_TOKEN')) {
     $keys['ECHOTIK_AGENT_TOKEN'] = -join ((1..32 | ForEach-Object { '{0:x}' -f (Get-Random -Max 16) }))

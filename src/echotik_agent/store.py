@@ -192,6 +192,49 @@ class Store:
             "atualizadoEm": atualizado,
         }
 
+    def list_apify_products(self, limit: int = 500) -> list[dict[str, Any]]:
+        """Lista os produtos do Mercado Livre persistidos na base local."""
+        with self._conn() as c:
+            rows = c.execute(
+                "SELECT permalink, name, termo, macro, seed, actor, run_id, dataset_id, "
+                "price, original_price, discount_pct, rating, seller, official_store, "
+                "sold_quantity, scraped_at, collected_at FROM apify_products "
+                "ORDER BY collected_at DESC, price DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        out = []
+        for r in rows:
+            permalink_str = r["permalink"] or ""
+            channel = "mercadolivre"
+            if "amazon" in permalink_str.lower() or (r["seed"] or "").lower() == "amazon" or (r["actor"] or "").lower() == "aisa_amazon":
+                channel = "amazon"
+            elif "tiktok" in permalink_str.lower() or (r["seed"] or "").lower() == "tiktok" or (r["actor"] or "").lower() == "aisa_tikhub":
+                channel = "tiktok"
+
+            out.append({
+                "id": abs(hash(permalink_str)) % 10**9,
+                "name": r["name"],
+                "price": r["price"],
+                "originalPrice": r["original_price"],
+                "discountPercent": r["discount_pct"],
+                "rating": r["rating"],
+                "seller": r["seller"],
+                "officialStore": bool(r["official_store"]),
+                "soldQuantity": r["sold_quantity"],
+                "category": r["macro"] or r["termo"] or ("Amazon" if channel == "amazon" else "Mercado Livre"),
+                "termo": r["termo"] or ("Amazon" if channel == "amazon" else "Mercado Livre"),
+                "currency": "BRL",
+                "permalink": permalink_str,
+                "channel": channel,
+                "source": {
+                    "system": channel,
+                    "actor": r["actor"],
+                    "runId": r["run_id"],
+                    "scrapedAt": r["scraped_at"],
+                },
+            })
+        return out
+
 
     def save_session(self, payload: dict[str, Any]) -> None:
         with self._conn() as c:

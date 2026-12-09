@@ -112,6 +112,10 @@ echo   POST   /hermes/market/analyze   - Analise de mercado com LLM
 echo   POST   /messaging/batches       - Cria lote para HITL
 echo   POST   /messaging/batches/^<id^>/approve - Aprova lote e agenda
 echo   GET    /messaging/queue/stats   - Stats da fila de envio
+echo   GET    /mercadolivre/status     - Status da API Mercado Livre
+echo   GET    /mercadolivre/search     - Busca produtos ML (precos e links)
+echo   GET    /mercadolivre/prices     - Analise de precos concorrentes (p10/p50/p90)
+echo   POST   /mercadolivre/sync-catalog - Sincroniza produtos ML no catalogo SQLite
 echo.
 echo Dados:
 echo   SQLite:      .\data\echotik.db
