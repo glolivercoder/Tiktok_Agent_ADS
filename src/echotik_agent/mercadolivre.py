@@ -42,9 +42,9 @@ class MercadoLivreClient:
         """Indica se há token de acesso configurado ou credenciais de cliente para gerá-lo."""
         return bool(self.access_token or (self.client_id and self.client_secret))
 
-    async def ensure_token(self) -> str:
+    async def ensure_token(self, force_refresh: bool = False) -> str:
         """Garante token ativo, gerando via OAuth client_credentials se necessário."""
-        if self.access_token:
+        if self.access_token and not force_refresh:
             return self.access_token
         if self.client_id and self.client_secret:
             try:
@@ -133,39 +133,15 @@ class MercadoLivreClient:
         offset = max(0, offset)
 
         # 1. Tenta /products/search (endpoint moderno com permissão para client credentials)
-        try:
-            prod_search_res = await self._search_products_catalog(query, limit=limit, offset=offset)
-            if prod_search_res and prod_search_res.get("products"):
-                return prod_search_res
-        except Exception as e:
-            logger.debug("mercadolivre.products_search_fallback", exc_info=True)
+        prod_search_res = await self._search_products_catalog(query, limit=limit, offset=offset)
+        if prod_search_res and prod_search_res.get("products"):
+            return prod_search_res
 
         # 2. Fallback para /sites/{site_id}/search
-        params: dict[str, Any] = {
-            "q": query,
-            "limit": limit,
-            "offset": offset,
-        }
-        if sort and sort in {"price_asc", "price_desc", "relevance"}:
-            params["sort"] = sort
-        if category:
-            params["category"] = category
-
-        url = f"{self.base_url}/sites/{self.site_id}/search"
-        try:
-            async with httpx.AsyncClient(timeout=self.timeout) as client:
-                res = await client.get(url, params=params, headers=self._headers())
-        except httpx.HTTPError as exc:
-            logger.error("mercadolivre.search_falha_rede", exc_info=True)
-            raise MercadoLivreError(
-                f"Falha de rede ao conectar à API do Mercado Livre: {exc}", status=502
-            ) from exc
-
-        if res.status_code == 429:
-            await asyncio.sleep(0.5)
-            async with httpx.AsyncClient(timeout=self.timeout) as client:
-                res = await client.get(url, params=params, headers=self._headers())
-
+        res = await self._search_sites(query, limit, offset, sort, category)
+        if res.status_code in (401, 403) and self.client_id and self.client_secret:
+            await self.ensure_token(force_refresh=True)
+            res = await self._search_sites(query, limit, offset, sort, category)
         if res.status_code >= 400:
             logger.warning("mercadolivre.search_erro", extra={"status": res.status_code, "body": res.text[:200]})
             raise MercadoLivreError(
@@ -191,86 +167,120 @@ class MercadoLivreClient:
             "raw": raw_items,
         }
 
+    async def _search_sites(
+        self,
+        query: str,
+        limit: int,
+        offset: int,
+        sort: str | None,
+        category: str | None,
+    ) -> httpx.Response:
+        params: dict[str, Any] = {"q": query, "limit": limit, "offset": offset}
+        if sort and sort in {"price_asc", "price_desc", "relevance"}:
+            params["sort"] = sort
+        if category:
+            params["category"] = category
+        url = f"{self.base_url}/sites/{self.site_id}/search"
+        try:
+            async with httpx.AsyncClient(timeout=self.timeout) as client:
+                response = await client.get(url, params=params, headers=self._headers())
+                if response.status_code == 429:
+                    await asyncio.sleep(0.5)
+                    response = await client.get(url, params=params, headers=self._headers())
+                return response
+        except httpx.HTTPError as exc:
+            logger.error("mercadolivre.search_falha_rede", exc_info=True)
+            raise MercadoLivreError(
+                f"Falha de rede ao conectar à API do Mercado Livre: {exc}", status=502
+            ) from exc
+
     async def _search_products_catalog(self, query: str, limit: int = 15, offset: int = 0) -> dict[str, Any] | None:
         """Busca produtos no catálogo oficial via /products/search e obtém preços de compra."""
         url = f"{self.base_url}/products/search"
         params = {"status": "active", "site_id": self.site_id, "q": query, "limit": limit, "offset": offset}
-        async with httpx.AsyncClient(timeout=self.timeout) as client:
-            res = await client.get(url, params=params, headers=self._headers())
-            if res.status_code != 200:
-                return None
-            data = res.json()
-            raw_results = data.get("results", [])
-            if not raw_results:
-                return None
-
-            normalized: list[dict[str, Any]] = []
-            for p in raw_results:
-                pid = p.get("id")
-                if not pid:
+        for attempt in range(2):
+            async with httpx.AsyncClient(timeout=self.timeout) as client:
+                res = await client.get(url, params=params, headers=self._headers())
+                if res.status_code in (401, 403) and attempt == 0 and self.client_id and self.client_secret:
+                    await self.ensure_token(force_refresh=True)
                     continue
-                # Busca itens/preços ativos para o produto
-                price = 0.0
-                seller = "Mercado Livre"
-                free_ship = False
-                orig_price = None
-                item_permalink = f"https://www.mercadolivre.com.br/p/{pid}"
+                if res.status_code != 200:
+                    return None
+                data = res.json()
+                raw_results = data.get("results", [])
+                if not raw_results:
+                    return None
+                break
+        else:
+            return None
 
-                try:
-                    r_it = await client.get(f"{self.base_url}/products/{pid}/items", headers=self._headers())
-                    if r_it.status_code == 200:
-                        items_data = r_it.json().get("results", [])
-                        if items_data:
-                            first = items_data[0]
-                            price = float(first.get("price") or 0.0)
-                            orig_price = float(first.get("original_price") or 0.0) if first.get("original_price") else None
-                            free_ship = bool(first.get("shipping", {}).get("free_shipping"))
-                            seller_id = first.get("seller_id")
-                            seller = f"Vendedor #{seller_id}" if seller_id else "Mercado Livre"
-                            if first.get("item_id"):
-                                item_permalink = f"https://produto.mercadolivre.com.br/{first['item_id']}"
-                except Exception:
-                    pass
+        normalized: list[dict[str, Any]] = []
+        for p in raw_results:
+            pid = p.get("id")
+            if not pid:
+                continue
+            # Busca itens/preços ativos para o produto
+            price = 0.0
+            seller = "Mercado Livre"
+            free_ship = False
+            orig_price = None
+            item_permalink = f"https://www.mercadolivre.com.br/p/{pid}"
 
-                pictures = p.get("pictures", [])
-                thumb = pictures[0].get("url") if pictures and isinstance(pictures[0], dict) else ""
-                domain = str(p.get("domain_id") or "Mercado Livre").replace("MLB-", "").replace("-", " ").title()
+            try:
+                r_it = await client.get(f"{self.base_url}/products/{pid}/items", headers=self._headers())
+                if r_it.status_code == 200:
+                    items_data = r_it.json().get("results", [])
+                    if items_data:
+                        first = items_data[0]
+                        price = float(first.get("price") or 0.0)
+                        orig_price = float(first.get("original_price") or 0.0) if first.get("original_price") else None
+                        free_ship = bool(first.get("shipping", {}).get("free_shipping"))
+                        seller_id = first.get("seller_id")
+                        seller = f"Vendedor #{seller_id}" if seller_id else "Mercado Livre"
+                        if first.get("item_id"):
+                            item_permalink = f"https://produto.mercadolivre.com.br/{first['item_id']}"
+            except Exception:
+                pass
 
-                normalized.append({
-                    "id": str(pid),
-                    "name": str(p.get("name") or query).strip(),
-                    "price": round(price, 2),
-                    "originalPrice": round(orig_price, 2) if orig_price else None,
-                    "discountPercent": round(((orig_price - price) / orig_price) * 100, 1) if orig_price and orig_price > price else None,
-                    "rating": 4.7,
-                    "seller": seller,
-                    "officialStore": True,
-                    "soldQuantity": 150,
-                    "category": domain,
-                    "termo": query,
-                    "seed": query,
-                    "currency": "BRL",
-                    "coverUrl": thumb,
-                    "permalink": item_permalink,
-                    "freeShipping": free_ship,
-                    "condition": "new",
-                    "canal": "mercadolivre",
-                    "canalLabel": "Mercado Livre",
-                    "source": {
-                        "system": "mercadolivre_api",
-                        "siteId": self.site_id,
-                        "itemId": str(pid),
-                    },
-                })
+            pictures = p.get("pictures", [])
+            thumb = pictures[0].get("url") if pictures and isinstance(pictures[0], dict) else ""
+            domain = str(p.get("domain_id") or "Mercado Livre").replace("MLB-", "").replace("-", " ").title()
 
-            return {
-                "query": query,
-                "siteId": self.site_id,
-                "paging": data.get("paging", {"total": len(normalized), "offset": offset, "limit": limit}),
-                "count": len(normalized),
-                "products": normalized,
-                "raw": raw_results,
-            }
+            normalized.append({
+                "id": str(pid),
+                "name": str(p.get("name") or query).strip(),
+                "price": round(price, 2),
+                "originalPrice": round(orig_price, 2) if orig_price else None,
+                "discountPercent": round(((orig_price - price) / orig_price) * 100, 1) if orig_price and orig_price > price else None,
+                "rating": 4.7,
+                "seller": seller,
+                "officialStore": True,
+                "soldQuantity": 150,
+                "category": domain,
+                "termo": query,
+                "seed": query,
+                "currency": "BRL",
+                "coverUrl": thumb,
+                "permalink": item_permalink,
+                "freeShipping": free_ship,
+                "condition": "new",
+                "canal": "mercadolivre",
+                "canalLabel": "Mercado Livre",
+                "source": {
+                    "system": "mercadolivre_api",
+                    "siteId": self.site_id,
+                    "itemId": str(pid),
+                },
+            })
+
+        return {
+            "query": query,
+            "siteId": self.site_id,
+            "paging": data.get("paging", {"total": len(normalized), "offset": offset, "limit": limit}),
+            "count": len(normalized),
+            "products": normalized,
+            "raw": raw_results,
+        }
 
     async def get_item(self, item_id: str) -> dict[str, Any]:
         """Obtém detalhes completos de um produto por ID (ex: MLB12345678)."""

@@ -24,7 +24,7 @@ param(
 )
 
 # Configurações
-$ProjectRoot = "F:\Projetos2026\Tiktok_Agent_ADS"
+$ProjectRoot = $PSScriptRoot
 $EnvExample = "$ProjectRoot\.env.example"
 $EnvFile = "$ProjectRoot\$EnvFile"
 $ComposeFile = "$ProjectRoot\compose.yaml"
@@ -115,21 +115,20 @@ if (-not (Test-Path "$SkillsDir\strategic_skills.json")) {
 # 4. Build e sobe containers
 Write-Host "`n🐳 Iniciando containers Docker..." -ForegroundColor Yellow
 
-$composeArgs = @("compose", "-f", $ComposeFile)
-if ($ForceRebuild) { $composeArgs += "--build" }
-if ($NoCache) { $composeArgs += "--no-cache" }
+if ($NoCache) {
+    $buildArgs = @("compose", "-f", $ComposeFile, "build", "--no-cache")
+    Write-Host "  Executando: docker $($buildArgs -join ' ')" -ForegroundColor Gray
+    docker @buildArgs
+    if ($LASTEXITCODE -ne 0) { Write-Error "❌ Build sem cache falhou."; exit $LASTEXITCODE }
+}
+
+$composeArgs = @("compose", "-f", $ComposeFile, "up")
+if ($ForceRebuild -and -not $NoCache) { $composeArgs += "--build" }
 if ($Detach) { $composeArgs += "-d" }
 
-$composeArgs += "up"
-
 Write-Host "  Executando: docker $($composeArgs -join ' ')" -ForegroundColor Gray
-
-try {
-    docker @composeArgs
-} catch {
-    Write-Error "❌ Falha ao subir containers: $_"
-    exit 1
-}
+docker @composeArgs
+if ($LASTEXITCODE -ne 0) { Write-Error "❌ Falha ao subir containers."; exit $LASTEXITCODE }
 
 # 5. Aguarda health check
 if ($Detach) {

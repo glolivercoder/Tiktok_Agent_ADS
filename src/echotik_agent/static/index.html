@@ -545,6 +545,7 @@ td .actions { display: flex; gap: 8px; justify-content: flex-end; align-items: c
         <button role="tab" data-tab="qualidade" aria-selected="false">Qualidade e confiança</button>
         <button role="tab" data-tab="angulos" aria-selected="false">Ângulos de venda</button>
         <button role="tab" data-tab="sourcing" aria-selected="false" style="color:var(--accent,#25F4EE);font-weight:700;">Margem & Sourcing (Nacional vs Importação)</button>
+        <button role="tab" data-tab="criativos" aria-selected="false" style="color:#FE2C55;font-weight:700;">🎬 Vídeos & Criativos (PiPiADS Style)</button>
       </div>
 
       <div id="tab-desempenho" role="tabpanel">
@@ -666,6 +667,83 @@ td .actions { display: flex; gap: 8px; justify-content: flex-end; align-items: c
                 <span class="meta" id="sourcingImpLeadTime">Prazo: 18 a 30 dias · Com Impostos</span>
               </header>
               <div class="rows" id="rowsSourcingImport" style="margin-top:12px;"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ============ TAB CRIATIVOS & PLAYER VERTICAL SEM MARCA D'ÁGUA ============ -->
+      <div id="tab-criativos" role="tabpanel" hidden>
+        <div class="sec" style="margin-top:16px;">
+          <!-- Top bar: Extrator Rápido de URL + Info -->
+          <div class="panel" style="padding:16px 20px;margin-bottom:16px;background:var(--surface,#121820);">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
+              <div>
+                <div style="display:flex;align-items:center;gap:8px;">
+                  <span style="font-size:12px;font-weight:700;padding:3px 8px;border-radius:4px;background:#FE2C55;color:#fff;">CUSTO ZERO</span>
+                  <span style="font-size:12px;font-weight:700;padding:3px 8px;border-radius:4px;background:rgba(37,244,238,0.15);color:var(--accent,#25F4EE);">yt-dlp + TikWM Engine</span>
+                  <h2 style="font-size:16px;margin:0;display:inline-block;">Player de Criativos & Download Sem Marca d'Água</h2>
+                </div>
+                <p style="font-size:13px;color:var(--muted,#8E9BAE);margin-top:6px;">
+                  Assista ao criativo exato que gerou as vendas do produto e baixe o MP4 limpo em alta definição para criar novas variações.
+                </p>
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                <input type="text" id="inpManualVideoUrl" class="input" placeholder="Cole URL de vídeo do TikTok..." style="width:280px;" />
+                <button class="btn primary small" type="button" id="btnExtractManualVideo"><svg><use href="#i-download"/></svg>Extrair Vídeo Limpo</button>
+                <button class="btn small" type="button" id="btnRefreshProductCreatives"><svg><use href="#i-refresh"/></svg>Recarregar Criativos</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Split layout: Player Vertical 9:16 (esquerda) e Lista de Criativos Vencedores (direita) -->
+          <div class="grid top" style="gap:20px;">
+            <!-- Player Vertical 9:16 -->
+            <div class="panel span5" style="display:flex;flex-direction:column;align-items:center;background:#0d1117;border:1px solid var(--border,#26262a);padding:20px;">
+              <header style="width:100%;display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+                <h2 style="font-size:14px;color:var(--text);display:flex;align-items:center;gap:6px;">
+                  <span style="width:8px;height:8px;border-radius:50%;background:#FE2C55;display:inline-block;"></span>
+                  Player Vertical 9:16
+                </h2>
+                <span id="playerSourceBadge" class="chip" style="font-size:11px;">Aguardando criativo...</span>
+              </header>
+
+              <!-- Phone frame simulation -->
+              <div style="position:relative;width:100%;max-width:300px;aspect-ratio:9/16;background:#000;border-radius:24px;overflow:hidden;box-shadow:0 12px 36px rgba(0,0,0,0.6);border:4px solid #22272e;">
+                <video id="embeddedCreativePlayer" controls playsinline loop preload="metadata" style="width:100%;height:100%;object-fit:cover;background:#000;display:block;">
+                  Seu navegador não suporta a tag de vídeo HTML5.
+                </video>
+                <div id="playerLoadingOverlay" style="position:absolute;inset:0;background:rgba(0,0,0,0.7);display:none;align-items:center;justify-content:center;flex-direction:column;gap:10px;color:#fff;z-index:10;">
+                  <div style="width:36px;height:36px;border:3px solid #FE2C55;border-top-color:transparent;border-radius:50%;animation:spin 0.8s linear infinite;"></div>
+                  <span style="font-size:12px;font-weight:600;">Extraindo vídeo sem marca d'água...</span>
+                </div>
+              </div>
+
+              <!-- Controles de Ação do Player -->
+              <div style="width:100%;max-width:300px;margin-top:16px;display:flex;flex-direction:column;gap:10px;">
+                <div style="display:flex;gap:8px;">
+                  <a id="btnDownloadCleanVideo" href="javascript:void(0)" class="btn primary" style="flex:1;justify-content:center;background:#FE2C55;border-color:#FE2C55;" download="criativo_clean.mp4">
+                    <svg><use href="#i-download"/></svg> Baixar MP4 Limpo
+                  </a>
+                  <button type="button" class="btn" id="btnCopyCleanLink" title="Copiar link direto do MP4"><svg><use href="#i-external"/></svg></button>
+                </div>
+                <!-- Mini detalhes do vídeo atual -->
+                <div id="playerVideoMeta" class="well" style="background:#161b22;padding:12px;border-radius:8px;font-size:12px;display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+                  <div><span style="color:var(--muted);">Views:</span> <strong id="pvMetaViews">-</strong></div>
+                  <div><span style="color:var(--muted);">Curtidas:</span> <strong id="pvMetaLikes">-</strong></div>
+                  <div><span style="color:var(--muted);">Vendas:</span> <strong id="pvMetaSales" style="color:var(--accent,#25F4EE);">-</strong></div>
+                  <div><span style="color:var(--muted);">ROAS:</span> <strong id="pvMetaRoas">-</strong></div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Lista de Criativos Vencedores -->
+            <div class="panel span7" style="background:var(--surface,#121820);">
+              <header style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
+                <h2>Criativos que Mais Venderam Este Produto</h2>
+                <span class="meta" id="creativesTotalBadge">Carregando...</span>
+              </header>
+              <div id="creativesListContainer" style="display:grid;gap:12px;"></div>
             </div>
           </div>
         </div>
@@ -1916,11 +1994,12 @@ RENDER.produtos = function renderProdutos() {
 function setTab(t) {
   state.tab = t;
   $$('#view-produto .tabs button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === t)));
-  ['desempenho', 'qualidade', 'angulos', 'sourcing'].forEach((k) => { const el = $('#tab-' + k); if (el) el.hidden = k !== t; });
+  ['desempenho', 'qualidade', 'angulos', 'sourcing', 'criativos'].forEach((k) => { const el = $('#tab-' + k); if (el) el.hidden = k !== t; });
   if (t === 'desempenho') tabDesempenho();
   else if (t === 'qualidade') tabQualidade();
   else if (t === 'angulos') tabAngulos();
   else if (t === 'sourcing') tabSourcing();
+  else if (t === 'criativos') tabCriativos();
 }
 
 RENDER.produto = function renderProduto() {
@@ -2169,6 +2248,218 @@ function renderSourcingUI(d) {
     `<div class="row"><span class="grow"><span class="name">Ponto de Equilíbrio (Break-Even)</span></span><span class="chip">${v.break_even_units || 0} unidades</span></div>`,
     `<div class="row"><span class="grow"><span class="name">Prazo Médio de Chegada</span></span><span class="chip warn">${imp.lead_time_days}</span></div>`,
   ].join('');
+}
+
+/* ==================== CRIATIVOS & VÍDEO PLAYER (PIPIADS STYLE) ==================== */
+let currentProductCreatives = [];
+let activeCreative = null;
+
+async function tabCriativos() {
+  const p = sel();
+  if (!p) return;
+  await loadProductCreatives(p.id, p.nome);
+}
+
+async function loadProductCreatives(productId, productTitle) {
+  const container = $('#creativesListContainer');
+  if (container) {
+    container.innerHTML = `
+      <div style="padding:28px;text-align:center;color:var(--muted);">
+        <div style="width:28px;height:28px;border:2px solid #FE2C55;border-top-color:transparent;border-radius:50%;margin:0 auto 10px;animation:spin 0.8s linear infinite;"></div>
+        Buscando criativos de alta conversão do produto...
+      </div>`;
+  }
+  try {
+    const res = await apiFetch(`/creatives/product/${encodeURIComponent(productId)}?title=${encodeURIComponent(productTitle || '')}&country=BR`);
+    if (res.ok && res.creatives && res.creatives.length) {
+      currentProductCreatives = res.creatives;
+      renderCreativesList(res.creatives);
+      if (!activeCreative) {
+        playCreative(res.creatives[0]);
+      }
+    } else {
+      if (container) {
+        container.innerHTML = `
+          <div class="empty-box" style="padding:30px;text-align:center;color:var(--muted);">
+            <p>Nenhum criativo afiliado localizado para este produto.</p>
+            <p style="font-size:12px;margin-top:6px;">Cole qualquer link de anúncio ou vídeo do TikTok no campo superior para assistir e baixar limpo.</p>
+          </div>`;
+      }
+    }
+  } catch (err) {
+    console.error('Erro ao buscar criativos:', err);
+    if (container) {
+      container.innerHTML = `<div class="notice error">Falha ao carregar criativos: ${err.message}</div>`;
+    }
+  }
+}
+
+function renderCreativesList(creatives) {
+  const container = $('#creativesListContainer');
+  const badge = $('#creativesTotalBadge');
+  if (badge) badge.textContent = `${creatives.length} criativos identificados`;
+  if (!container) return;
+
+  container.innerHTML = creatives.map((c, idx) => {
+    const isPlaying = activeCreative && (activeCreative.video_id === c.video_id || activeCreative.tiktok_url === c.tiktok_url);
+    return `
+      <div class="panel" style="padding:14px;background:#161b22;border:1px solid ${isPlaying ? '#FE2C55' : 'var(--border,#26262a)'};border-radius:10px;display:flex;gap:14px;align-items:center;transition:border-color 0.2s;">
+        <!-- Thumbnail com play overlay -->
+        <div style="position:relative;width:85px;height:115px;border-radius:8px;overflow:hidden;flex-shrink:0;background:#000;cursor:pointer;" onclick="playCreativeByIndex(${idx})">
+          <img src="${c.cover_url || 'https://images.unsplash.com/photo-1526170375885-4d8ecf77b99f?w=200'}" alt="" style="width:100%;height:100%;object-fit:cover;" />
+          <div style="position:absolute;inset:0;background:rgba(0,0,0,0.35);display:flex;align-items:center;justify-content:center;">
+            <div style="width:32px;height:32px;border-radius:50%;background:rgba(254,44,85,0.9);display:flex;align-items:center;justify-content:center;color:#fff;">
+              <svg style="width:16px;height:16px;fill:currentColor;"><use href="#i-play"/></svg>
+            </div>
+          </div>
+          ${c.duration_s ? `<span style="position:absolute;bottom:4px;right:4px;background:rgba(0,0,0,0.7);padding:2px 5px;border-radius:4px;font-size:10px;font-weight:700;color:#fff;">0:${String(c.duration_s).padStart(2,'0')}</span>` : ''}
+        </div>
+
+        <!-- Info do Criativo -->
+        <div style="flex:1;min-width:0;">
+          <div style="display:flex;align-items:center;gap:6px;margin-bottom:4px;flex-wrap:wrap;">
+            <span style="background:rgba(254,44,85,0.15);color:#FE2C55;font-size:11px;font-weight:700;padding:2px 6px;border-radius:4px;">🔥 ${c.sales_attributed ? c.sales_attributed.toLocaleString('pt-BR') + ' vendas' : 'Alta Conversão'}</span>
+            <span style="background:rgba(37,244,238,0.1);color:var(--accent,#25F4EE);font-size:11px;font-weight:600;padding:2px 6px;border-radius:4px;">ROAS ${c.roas_estimated || 3.5}x</span>
+          </div>
+          <h4 style="font-size:13px;font-weight:600;color:var(--text,#fff);margin:0 0 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="${c.title || ''}">${c.title || 'Vídeo Afiliado Vencedor'}</h4>
+          <div style="display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted,#8E9BAE);margin-bottom:8px;flex-wrap:wrap;">
+            <span>${c.author_name || 'Creator'} (${c.author_handle || '@tiktok'})</span>
+            <span>·</span>
+            <span>👁 ${(c.views || 0).toLocaleString('pt-BR')} views</span>
+            <span>·</span>
+            <span>❤ ${(c.likes || 0).toLocaleString('pt-BR')}</span>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button type="button" class="btn small" style="${isPlaying ? 'border-color:#FE2C55;color:#FE2C55;' : ''}" onclick="playCreativeByIndex(${idx})">
+              <svg><use href="#i-play"/></svg> ${isPlaying ? 'Reproduzindo' : 'Assistir no Player'}
+            </button>
+            <button type="button" class="btn primary small" style="background:#FE2C55;border-color:#FE2C55;" onclick="downloadCreativeDirect('${encodeURIComponent(c.clean_video_url || c.tiktok_url)}', '${encodeURIComponent(c.title || 'criativo')}')">
+              <svg><use href="#i-download"/></svg> Baixar MP4 Limpo
+            </button>
+          </div>
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+window.playCreativeByIndex = function(idx) {
+  if (currentProductCreatives[idx]) {
+    playCreative(currentProductCreatives[idx]);
+    renderCreativesList(currentProductCreatives);
+  }
+};
+
+async function playCreative(creative) {
+  activeCreative = creative;
+  const player = $('#embeddedCreativePlayer');
+  const overlay = $('#playerLoadingOverlay');
+  const badge = $('#playerSourceBadge');
+  const dwnBtn = $('#btnDownloadCleanVideo');
+  const s = getSettings();
+  const token = s.token || '';
+
+  if ($('#pvMetaViews')) $('#pvMetaViews').textContent = (creative.views || 0).toLocaleString('pt-BR');
+  if ($('#pvMetaLikes')) $('#pvMetaLikes').textContent = (creative.likes || 0).toLocaleString('pt-BR');
+  if ($('#pvMetaSales')) $('#pvMetaSales').textContent = (creative.sales_attributed || 0).toLocaleString('pt-BR') + ' un';
+  if ($('#pvMetaRoas')) $('#pvMetaRoas').textContent = (creative.roas_estimated || 3.5) + 'x';
+
+  if (creative.clean_video_url) {
+    if (badge) badge.textContent = 'Sem Marca d\'Água (Pronto)';
+    const streamUrl = `/creatives/stream?url=${encodeURIComponent(creative.clean_video_url)}&token=${encodeURIComponent(token)}`;
+    if (player) {
+      player.src = streamUrl;
+      player.play().catch(() => {});
+    }
+    if (dwnBtn) {
+      dwnBtn.href = `/creatives/download?url=${encodeURIComponent(creative.clean_video_url)}&token=${encodeURIComponent(token)}&filename=${encodeURIComponent(creative.title || 'criativo_clean')}.mp4`;
+    }
+    return;
+  }
+
+  if (overlay) overlay.style.display = 'flex';
+  if (badge) badge.textContent = 'Extraindo sem marca d\'água...';
+
+  try {
+    const res = await apiFetch('/creatives/clean-url', {
+      method: 'POST',
+      body: JSON.stringify({ url: creative.tiktok_url }),
+    });
+
+    if (res.ok && (res.clean_url || res.hd_clean_url)) {
+      const cleanUrl = res.hd_clean_url || res.clean_url;
+      creative.clean_video_url = cleanUrl;
+      if (res.source && badge) {
+        badge.textContent = `Limpo via ${res.source.toUpperCase()} (0 Custo)`;
+      }
+      const streamUrl = `/creatives/stream?url=${encodeURIComponent(cleanUrl)}&token=${encodeURIComponent(token)}`;
+      if (player) {
+        player.src = streamUrl;
+        player.play().catch(() => {});
+      }
+      if (dwnBtn) {
+        dwnBtn.href = `/creatives/download?url=${encodeURIComponent(cleanUrl)}&token=${encodeURIComponent(token)}&filename=${encodeURIComponent(creative.title || 'criativo_clean')}.mp4`;
+      }
+    } else {
+      if (badge) badge.textContent = 'Falha ao extrair limpo';
+      alert('Não foi possível obter o vídeo limpo: ' + (res.error || 'Erro'));
+    }
+  } catch (err) {
+    console.error('Erro na extração:', err);
+    if (badge) badge.textContent = 'Erro';
+  } finally {
+    if (overlay) overlay.style.display = 'none';
+  }
+}
+
+window.downloadCreativeDirect = async function(urlOrTiktok, title) {
+  const s = getSettings();
+  const token = s.token || '';
+  const decoded = decodeURIComponent(urlOrTiktok);
+  if (decoded.startsWith('http') && (decoded.includes('.mp4') || decoded.includes('tikwm') || decoded.includes('byteoversea'))) {
+    window.open(`/creatives/download?url=${encodeURIComponent(decoded)}&token=${encodeURIComponent(token)}&filename=${encodeURIComponent(title)}.mp4`, '_blank');
+    return;
+  }
+  try {
+    const res = await apiFetch('/creatives/clean-url', {
+      method: 'POST',
+      body: JSON.stringify({ url: decoded }),
+    });
+    if (res.ok && res.clean_url) {
+      window.open(`/creatives/download?url=${encodeURIComponent(res.hd_clean_url || res.clean_url)}&token=${encodeURIComponent(token)}&filename=${encodeURIComponent(title)}.mp4`, '_blank');
+    } else {
+      alert('Não foi possível extrair o vídeo para download: ' + (res.error || 'Verifique o link'));
+    }
+  } catch (e) {
+    alert('Erro ao extrair vídeo: ' + e.message);
+  }
+};
+
+async function extractManualVideoAction() {
+  const inp = $('#inpManualVideoUrl');
+  if (!inp || !inp.value.trim()) {
+    alert('Por favor, cole uma URL válida de vídeo do TikTok.');
+    return;
+  }
+  const url = inp.value.trim();
+  const manualCreative = {
+    video_id: 'manual_' + Date.now(),
+    title: 'Vídeo TikTok Inserido Manualmente',
+    author_name: 'TikTok Creator',
+    author_handle: '@tiktok',
+    avatar_url: '',
+    cover_url: '',
+    tiktok_url: url,
+    clean_video_url: '',
+    views: 0,
+    likes: 0,
+    sales_attributed: 0,
+    roas_estimated: 0,
+  };
+  currentProductCreatives.unshift(manualCreative);
+  renderCreativesList(currentProductCreatives);
+  await playCreative(manualCreative);
+  inp.value = '';
 }
 
 RENDER.nichos = function renderNichos() {
@@ -3293,6 +3584,24 @@ function bindEvents() {
   $('#btnSearchAisaSuppliers')?.addEventListener('click', () => {
     const p = sel();
     askAgent(`Consulte o AIsa no 1688 e fornecedores para custos de fábrica de "${p ? p.nome : 'produto'}" e simule importação`);
+  });
+
+  /* player de criativos / download sem marca d'água */
+  $('#btnExtractManualVideo')?.addEventListener('click', extractManualVideoAction);
+  $('#btnRefreshProductCreatives')?.addEventListener('click', () => {
+    const p = sel();
+    if (p) loadProductCreatives(p.id, p.nome);
+  });
+  $('#btnCopyCleanLink')?.addEventListener('click', () => {
+    if (!activeCreative?.clean_video_url) {
+      alert('Não há um vídeo limpo para copiar.');
+      return;
+    }
+    navigator.clipboard.writeText(activeCreative.clean_video_url).then(() => {
+      toast('Link do MP4 limpo copiado.');
+    }, () => {
+      alert('Não foi possível copiar o link.');
+    });
   });
   ['inpSourcingSellingPrice', 'inpSourcingNatCost', 'inpSourcingImpCostCny', 'inpSourcingMoq'].forEach((id) => {
     $('#' + id)?.addEventListener('input', () => runSourcingAnalysis());

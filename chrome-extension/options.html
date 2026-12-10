@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Opções — EchoTok Hub Assistant</title>
+<style>
+  body { background:#0d1117; color:#e6edf3; font-family: system-ui,-apple-system,Segoe UI,Roboto,sans-serif; padding: 24px; }
+  h2 { color:#25F4EE; margin-top: 0; }
+  label { display:block; font-size:12px; color:#8E9BAE; margin-bottom:4px; }
+  input { width: 100%; max-width: 420px; padding: 6px 10px; background:#161b22; border:1px solid #26262a; color:#e6edf3; border-radius:6px; margin-bottom:10px; box-sizing: border-box; }
+  button { background:#FE2C55; color:#fff; border:0; padding:8px 14px; border-radius:6px; cursor:pointer; font-weight:600; }
+  button:hover { filter: brightness(1.1); }
+  p { color:#8E9BAE; font-size:12px; max-width: 520px; margin: 14px 0 4px; }
+  .ok { color:#25F4EE; margin-top: 8px; }
+</style>
+</head>
+<body>
+<h2>EchoTok Hub Assistant</h2>
+<label>URL do sidecar</label>
+<input id="url" type="url" value="http://127.0.0.1:5077" placeholder="http://127.0.0.1:5077">
+<label>Token local do sidecar (opcional)</label>
+<input id="token" type="password" placeholder="Obtido automaticamente do sidecar">
+<button id="save">Salvar</button>
+<p>As chaves <code>AISA_API_KEY</code> e outras do <code>.env</code> ficam no servidor e não são copiadas para a extensão. O token local do Hub é buscado automaticamente em <code>/session/token</code>.</p>
+<div id="msg" class="ok"></div>
+<script>
+  const urlEl = document.getElementById('url');
+  const tokenEl = document.getElementById('token');
+  const saveBtn = document.getElementById('save');
+  const msg = document.getElementById('msg');
+  chrome.storage.local.get(['echotokToken','echotokBaseUrl'], (r) => {
+    urlEl.value = r.echotokBaseUrl || 'http://127.0.0.1:5077';
+    tokenEl.value = r.echotokToken || '';
+  });
+  saveBtn.addEventListener('click', () => {
+    chrome.storage.local.set({ echotokToken: tokenEl.value.trim(), echotokBaseUrl: urlEl.value.trim() }, () => {
+      msg.textContent = 'Salvo.';
+      setTimeout(() => msg.textContent = '', 1500);
+    });
+  });
+</script>
+</body>
+</html>

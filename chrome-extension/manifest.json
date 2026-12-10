@@ -1,0 +1,35 @@
+{
+  "manifest_version": 3,
+  "name": "EchoTok Hub Assistant",
+  "version": "1.0.0",
+  "description": "Calcula margem de importação e baixa vídeos do TikTok sem marca d'água no Mercado Livre, Amazon e TikTok.",
+  "permissions": ["storage", "downloads"],
+  "background": { "service_worker": "service-worker.js" },
+  "options_page": "options.html",
+  "host_permissions": [
+    "https://www.mercadolivre.com.br/*",
+    "https://www.amazon.com.br/*",
+    "https://www.tiktok.com/*",
+    "http://127.0.0.1:5077/*"
+  ],
+  "content_scripts": [
+    {
+      "matches": ["https://www.mercadolivre.com.br/*"],
+      "js": ["content/common.js", "content/meli_content.js"],
+      "css": ["content/drawer.css"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["https://www.amazon.com.br/*"],
+      "js": ["content/common.js", "content/amazon_content.js"],
+      "css": ["content/drawer.css"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["https://www.tiktok.com/*"],
+      "js": ["content/common.js", "content/tiktok_content.js"],
+      "css": ["content/drawer.css"],
+      "run_at": "document_idle"
+    }
+  ]
+}

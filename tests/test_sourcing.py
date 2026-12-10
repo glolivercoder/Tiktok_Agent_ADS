@@ -1,6 +1,9 @@
 """Testes do motor de Sourcing & Análise de Margem (Nacional vs Importação)."""
 
+from unittest.mock import AsyncMock
+
 from fastapi.testclient import TestClient
+from echotik_agent.aisa_client import AisaClient, AisaResult
 from echotik_agent.main import create_app
 from echotik_agent.sourcing import calculate_sourcing, SourcingAnalysis
 
@@ -49,6 +52,56 @@ def test_calculate_sourcing_amazon_channel():
     assert res.channel == "amazon"
     assert res.platform_fee_pct == 0.15
     assert res.platform_fee_val == 22.50
+
+
+def test_api_aisa_quote_requires_image_url():
+    app = create_app()
+    client = TestClient(app)
+    token = client.get("/session/token").json()["token"]
+    response = client.post(
+        "/sourcing/aisa-quote",
+        json={},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert response.status_code == 400
+
+
+def test_api_aisa_quote_returns_normalized_supplier_prices():
+    from unittest.mock import MagicMock
+    fake_aisa = MagicMock()
+    fake_aisa.is_configured = True
+    fake_aisa.search_1688_by_image = AsyncMock(return_value=AisaResult(
+        ok=True,
+        data={"result": {"items": [{
+            "offer_id": "offer-1",
+            "title": "Fone atacado",
+            "cny_price": 22.5,
+            "moq": 30,
+            "url": "https://detail.1688.com/offer/offer-1.html",
+        }]}},
+    ))
+    fake_aisa.normalize_visual_item = AisaClient.normalize_visual_item
+    from unittest.mock import MagicMock
+    fake_meli = MagicMock()
+    fake_meli.search = AsyncMock(return_value={"products": [
+        {"name": "Oferta 1", "price": 120.0, "seller": "loja1", "permalink": "https://example.test/1"},
+        {"name": "Oferta barata", "price": 89.0, "seller": "loja2", "permalink": "https://example.test/2"},
+    ]})
+    app = create_app(aisa=fake_aisa, mercadolivre=fake_meli)
+    client = TestClient(app)
+    token = client.get("/session/token").json()["token"]
+    response = client.post(
+        "/sourcing/aisa-quote",
+        json={"image_url": "https://example.test/product.jpg", "title": "Fone Bluetooth"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert response.status_code == 200
+    data = response.json()
+    assert data["national"][0]["price"] == 89.0
+    assert data["national"][0]["seller"] == "loja2"
+    assert data["import"][0]["price"] == 22.5
+    assert data["import"][0]["currency"] == "CNY"
+    assert data["import"][0]["moq"] == 30
 
 
 def test_api_sourcing_margin_endpoint():

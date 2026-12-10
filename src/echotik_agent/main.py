@@ -23,7 +23,7 @@ from typing import Annotated, Any, Optional
 
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 import pytz
@@ -37,6 +37,13 @@ from .llm import LLMClient
 from .mercadolivre import MercadoLivreClient, MercadoLivreError
 from .aisa_client import AisaClient, AisaError, AisaResult
 from .sourcing import calculate_sourcing
+from .video_downloader import (
+    extract_clean_tiktok_video,
+    find_product_creatives,
+    stream_video_proxy,
+    prepare_clean_download,
+    get_download_path,
+)
 from .messaging import (
     MessageQueueScheduler,
     QueueConfig,
@@ -812,6 +819,75 @@ def create_app(
         )
         return {"ok": True, **analysis.to_dict()}
 
+    @app.post("/sourcing/aisa-quote")
+    async def sourcing_aisa_quote(
+        body: dict,
+        _: None = Depends(require_token),
+    ) -> dict:
+        """Compara ofertas do Mercado Livre e fornecedores 1688 localizados pela AIsa."""
+        image_url = str(body.get("image_url") or "").strip()
+        title = str(body.get("title") or "").strip()
+        if not title:
+            raise HTTPException(status_code=400, detail="Campo 'title' é obrigatório")
+
+        national: list[dict[str, Any]] = []
+        imported: list[dict[str, Any]] = []
+        errors: dict[str, str] = {}
+        try:
+            result = await meli.search(query=title, limit=20, sort="price_asc")
+            products = result.get("products", [])
+            if products and max(float(p.get("price") or 0) for p in products) == 0:
+                errors["national_api"] = "A API do Mercado Livre retornou produtos sem preço (permissão insuficiente). Verifique se o acesso do app inclui preços de catálogo."
+            elif not products:
+                errors["national_api"] = "Nenhum produto encontrado no Mercado Livre para este título."
+            for item in products:
+                price = float(item.get("price") or 0)
+                if price > 0:
+                    national.append({
+                        "kind": "national",
+                        "name": item.get("name") or item.get("title") or title,
+                        "price": price,
+                        "currency": item.get("currency") or "BRL",
+                        "seller": item.get("seller") or "Mercado Livre",
+                        "url": item.get("permalink") or "",
+                    })
+            national.sort(key=lambda item: item["price"])
+            national = national[:10]
+            if products and not national:
+                errors["national"] = "Ofertas do Mercado Livre encontradas, mas sem preço acessível pela API."
+        except Exception as exc:
+            errors["national"] = str(exc)
+
+        if image_url and getattr(aisa_inst, "is_configured", False):
+            try:
+                result = await aisa_inst.search_1688_by_image(image_url, country="CN", limit=10)
+                if not result.ok:
+                    errors["aisa_1688"] = result.error or "Falha na consulta AIsa"
+                else:
+                    data = result.data if isinstance(result.data, dict) else {}
+                    items = data.get("result", {}).get("items") or []
+                    imported = [aisa_inst.normalize_visual_item(item, channel="1688") for item in items if isinstance(item, dict)]
+                    imported = [
+                        dict(item, kind="import") for item in imported
+                        if float(item.get("price") or 0) > 0 and item.get("product_url")
+                    ]
+                    imported.sort(key=lambda item: item["price"])
+            except Exception as exc:
+                errors["aisa_1688"] = str(exc)
+        elif not image_url:
+            errors["aisa_1688"] = "Imagem do produto não encontrada na página; busca 1688 por imagem não executada."
+        else:
+            errors["aisa_1688"] = "AIsa não configurada no backend (AISA_API_KEY)."
+
+        return {
+            "ok": bool(national or imported),
+            "national_source": "Mercado Livre API",
+            "national": national,
+            "import_source": "AIsa / 1688",
+            "import": imported,
+            "errors": errors,
+        }
+
     # ---------- Visual Product Search (Busca por Foto via Câmera/Galeria + AIsa & ML) ----------
     async def _upload_to_catbox(image_bytes: bytes, filename: str) -> str:
         """Envia imagem para Catbox temporário para gerar URL pública acessível para AIsa."""
@@ -971,6 +1047,100 @@ def create_app(
             "channels": channels_data,
             "products": all_products,
         }
+
+    # ---------- Criativos de Vídeo & Player Embutido (yt-dlp + TikWM + AIsa) ----------
+    def require_token_or_query(
+        authorization: AUTH_HEADER = None,
+        token: str | None = None,
+    ) -> None:
+        provided = ""
+        if authorization and authorization.startswith("Bearer "):
+            provided = authorization.removeprefix("Bearer ").strip()
+        elif token:
+            provided = token.strip()
+        if not provided or not hmac.compare_digest(provided, cfg.token):
+            raise HTTPException(status_code=401, detail={"error": "UNAUTHORIZED"})
+
+    @app.get("/creatives/product/{product_id}")
+    async def get_product_creatives(
+        product_id: str,
+        title: str = "",
+        country: str = "BR",
+        _: None = Depends(require_token),
+    ) -> dict[str, Any]:
+        """Busca criativos e vídeos afiliados que geraram vendas para o produto."""
+        creatives = await find_product_creatives(
+            product_id=product_id,
+            title=title,
+            country=country,
+            aisa_client=aisa_inst,
+        )
+        return {
+            "ok": True,
+            "product_id": product_id,
+            "total": len(creatives),
+            "creatives": creatives,
+        }
+
+    @app.post("/creatives/clean-url")
+    async def post_clean_url(
+        body: dict[str, Any],
+        _: None = Depends(require_token),
+    ) -> dict[str, Any]:
+        """Extrai URL e metadados do vídeo do TikTok sem marca d'água via cascata de custo zero."""
+        url = str(body.get("url") or "").strip()
+        if not url:
+            raise HTTPException(status_code=400, detail="Campo 'url' é obrigatório no corpo JSON")
+        res = await extract_clean_tiktok_video(url, aisa_client=aisa_inst)
+        return res.to_dict()
+
+    @app.post("/creatives/prepare-download")
+    async def post_prepare_download(
+        body: dict[str, Any],
+        _: None = Depends(require_token),
+    ) -> dict[str, Any]:
+        """Baixa o MP4 limpo no servidor via yt-dlp e retorna o download_id."""
+        url = str(body.get("url") or "").strip()
+        if not url:
+            raise HTTPException(status_code=400, detail="Campo 'url' é obrigatório no corpo JSON")
+        res = await prepare_clean_download(url, aisa_client=aisa_inst)
+        return res.to_dict()
+
+    @app.get("/creatives/download")
+    @app.get("/creatives/stream")
+    async def stream_or_download_creative(
+        url: str | None = None,
+        filename: str = "criativo_clean.mp4",
+        token: str | None = None,
+        authorization: AUTH_HEADER = None,
+        download_id: str | None = None,
+    ):
+        """Serve o MP4 baixado pelo yt-dlp ou faz proxy da URL informada."""
+        require_token_or_query(authorization=authorization, token=token)
+        safe_filename = filename if filename.endswith(".mp4") else f"{filename.rstrip('.')}.mp4"
+
+        if download_id:
+            path = get_download_path(download_id)
+            if path is None:
+                raise HTTPException(status_code=404, detail="Arquivo de download não encontrado")
+            return FileResponse(path, media_type="video/mp4", filename=safe_filename)
+
+        if not url:
+            raise HTTPException(status_code=400, detail="Parâmetro 'url' é obrigatório")
+
+        async def _streamer():
+            async for chunk in stream_video_proxy(url):
+                yield chunk
+
+        return StreamingResponse(
+            _streamer(),
+            media_type="video/mp4",
+            headers={
+                "Content-Disposition": f'attachment; filename="{safe_filename}"',
+                "Accept-Ranges": "bytes",
+            },
+        )
+
 
 
     # ---------- Hermes (pesquisa/mercado) ----------

@@ -297,6 +297,8 @@ class AisaClient:
                 "image_url": image_url,
                 "country": country,
                 "limit": limit,
+                "sort_by": "price",
+                "sort_order": "asc",
             }
         }
         return await self._call_task(url, payload)
@@ -404,6 +406,33 @@ class AisaClient:
             "source": "aisa_amazon",
         }
 
+    async def download_clean_media(self, url: str, platform: str = "tiktok") -> AisaResult:
+        """Download de mídia limpa (sem marca d'água) via API AIsa social.download_media."""
+        return await self._request(
+            method="POST",
+            path="social/download-media",
+            json_body={"platform": platform, "url": url},
+        )
+
+    async def find_affiliate_content(
+        self,
+        product_id: str,
+        country: str = "BR",
+        page: int = 1,
+        page_size: int = 10,
+    ) -> AisaResult:
+        """Busca vídeos e criativos de afiliados do TikTok Shop via AIsa."""
+        return await self._request(
+            method="GET",
+            path="commerce/tiktok-shop/affiliate-content",
+            params={
+                "product_id": product_id,
+                "country": country,
+                "page": page,
+                "page_size": page_size,
+            },
+        )
+
     @staticmethod
     def normalize_visual_item(item: dict[str, Any], channel: str) -> dict[str, Any]:
         """Normaliza um item retornado pelas buscas visuais para formato comum do Hub."""
@@ -460,12 +489,15 @@ class AisaClient:
                 "sales": sales,
             }
         elif channel == "1688":
-            oid = str(item.get("offer_id") or item.get("id") or "")
+            oid = str(item.get("product_id") or item.get("offer_id") or item.get("id") or "")
             title = str(item.get("title") or "Produto 1688 Fábrica")
-            price_cny = float(item.get("cny_price") or item.get("price") or 0.0)
-            img = str(item.get("image_url") or "")
+            raw_price = item.get("wholesale_price") or item.get("cny_price") or item.get("price") or 0.0
+            if isinstance(raw_price, dict):
+                raw_price = raw_price.get("amount") or 0.0
+            price_cny = float(raw_price or 0.0)
+            img = str(item.get("cover_image_url") or item.get("image_url") or "")
             url = str(item.get("url") or f"https://detail.1688.com/offer/{oid}.html")
-            moq = int(item.get("moq") or item.get("min_order_quantity") or 2)
+            moq = int(item.get("minimum_order_quantity") or item.get("moq") or item.get("min_order_quantity") or 2)
             return {
                 "id": f"visual_1688_{oid}",
                 "title": title,
@@ -477,6 +509,9 @@ class AisaClient:
                 "channel": "1688",
                 "channel_label": "1688 (China Atacado)",
                 "moq": moq,
+                "sales_count": item.get("sales_count"),
+                "trade_score": item.get("trade_score"),
+                "seller_identities": item.get("seller_identities"),
                 "repurchase_rate": item.get("repurchase_rate"),
             }
         return item

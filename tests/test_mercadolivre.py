@@ -36,6 +36,25 @@ def test_meli_client_init_and_status(fake_settings):
     assert "APP_" in st["token"]
 
 
+@pytest.mark.anyio
+async def test_meli_search_refreshes_expired_access_token(fake_settings):
+    client = MercadoLivreClient(fake_settings)
+    client.client_id = "client-id"
+    client.client_secret = "client-secret"
+    client._search_products_catalog = AsyncMock(return_value=None)
+    unauthorized = type("Response", (), {"status_code": 401, "text": "expired"})()
+    success = type("Response", (), {
+        "status_code": 200,
+        "json": lambda self: {"results": [], "paging": {"total": 0}},
+    })()
+    client._search_sites = AsyncMock(side_effect=[unauthorized, success])
+    with patch.object(client, "ensure_token", new_callable=AsyncMock) as refresh:
+        result = await client.search("phone", sort="price_asc")
+    refresh.assert_any_await(force_refresh=True)
+    assert client._search_sites.await_count == 2
+    assert result["count"] == 0
+
+
 def test_meli_normalize_item(fake_settings):
     client = MercadoLivreClient(fake_settings)
     raw_item = {
